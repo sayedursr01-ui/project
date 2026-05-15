@@ -75,7 +75,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Progress } from "@/components/ui/progress"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
@@ -382,10 +382,15 @@ export default function Dashboard() {
         }
       } else if (data.status === 'accepted' && data.callerId === user.uid) {
         // Call Accepted by target
-        if (data.answer && peerConnectionRef.current) {
-          await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(data.answer))
-          setCallState(prev => ({ ...prev, status: 'connected' }))
-          startCallTimer()
+        // FIX: Check signalingState to avoid "Called in wrong state: stable" error
+        if (data.answer && peerConnectionRef.current && peerConnectionRef.current.signalingState === 'have-local-offer') {
+          try {
+            await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(data.answer))
+            setCallState(prev => ({ ...prev, status: 'connected' }))
+            startCallTimer()
+          } catch (e) {
+            console.error("Error setting remote answer description", e)
+          }
         }
       } else if (data.status === 'ended') {
         cleanupCall()
@@ -396,13 +401,14 @@ export default function Dashboard() {
     const candidatesRef = ref(db, `call_candidates/${user.uid}`)
     const candidatesUnsubscribe = onValue(candidatesRef, (snapshot) => {
       const data = snapshot.val()
-      if (data && peerConnectionRef.current) {
+      // FIX: Only process candidates if remoteDescription is already set
+      if (data && peerConnectionRef.current && peerConnectionRef.current.remoteDescription) {
         Object.values(data).forEach(async (candidate: any) => {
           try {
             await peerConnectionRef.current?.addIceCandidate(new RTCIceCandidate(candidate))
           } catch (e) { console.error("Error adding ice candidate", e) }
         })
-        remove(candidatesRef)
+        remove(candidatesRef) // Clear them once processed
       }
     })
 
@@ -610,12 +616,16 @@ export default function Dashboard() {
 
   const cleanupCall = () => {
     callAudioRef.current?.pause()
-    if (peerConnectionRef.current) peerConnectionRef.current.close()
-    if (localStreamRef.current) localStreamRef.current.getTracks().forEach(t => t.stop())
+    if (peerConnectionRef.current) {
+      peerConnectionRef.current.close()
+      peerConnectionRef.current = null
+    }
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach(t => t.stop())
+      localStreamRef.current = null
+    }
     if (callIntervalRef.current) clearInterval(callIntervalRef.current)
     
-    peerConnectionRef.current = null
-    localStreamRef.current = null
     remoteStreamRef.current = null
     
     setCallState({
