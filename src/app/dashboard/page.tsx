@@ -33,13 +33,18 @@ import {
   Pin,
   Star,
   X,
-  Clock
+  FileText,
+  Play,
+  Pause,
+  Download,
+  Eye,
+  Maximize2
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useFirebase, useUser } from '@/firebase'
 import { signOut } from 'firebase/auth'
-import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast, remove } from 'firebase/database'
+import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast } from 'firebase/database'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -55,6 +60,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { Progress } from "@/components/ui/progress"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
 
 export default function Dashboard() {
   const isMobile = useIsMobile()
@@ -79,8 +86,14 @@ export default function Dashboard() {
   const [editingMessage, setEditingMessage] = useState<any>(null)
   const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   
+  // Media State
+  const [isUploading, setIsUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState(0)
+  const [previewMedia, setPreviewMedia] = useState<any>(null)
+  
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Presence logic
   usePresence()
@@ -110,7 +123,8 @@ export default function Dashboard() {
     const unsubscribe = onValue(usersRef, (snapshot) => {
       const data = snapshot.val()
       if (data) {
-        const userList = Object.values(data).filter((u: any) => u && u.uid && u.uid !== user.uid)
+        const userList = Object.values(data)
+          .filter((u: any) => u && u.uid && u.uid !== user.uid)
         setAllUsers(userList)
       }
     })
@@ -178,6 +192,122 @@ export default function Dashboard() {
     }
   }
 
+  // Media Compression & Upload Logic
+  const compressImage = (file: File): Promise<string> => {
+    return new Promise((resolve) => {
+      const reader = new FileReader()
+      reader.readAsDataURL(file)
+      reader.onload = (event) => {
+        const img = new window.Image()
+        img.src = event.target?.result as string
+        img.onload = () => {
+          const canvas = document.createElement('canvas')
+          const MAX_WIDTH = 1200
+          const MAX_HEIGHT = 1200
+          let width = img.width
+          let height = img.height
+
+          if (width > height) {
+            if (width > MAX_WIDTH) {
+              height *= MAX_WIDTH / width
+              width = MAX_WIDTH
+            }
+          } else {
+            if (height > MAX_HEIGHT) {
+              width *= MAX_HEIGHT / height
+              height = MAX_HEIGHT
+            }
+          }
+
+          canvas.width = width
+          canvas.height = height
+          const ctx = canvas.getContext('2d')
+          ctx?.drawImage(img, 0, 0, width, height)
+          resolve(canvas.toDataURL('image/jpeg', 0.7))
+        }
+      }
+    })
+  }
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    if (!file || !user || !activeChatId) return
+
+    // Limit size for RTDB Base64 (approx 5MB limit recommended for performance)
+    if (file.size > 5 * 1024 * 1024) {
+      toast({ variant: "destructive", title: "File too large", description: "Maximum protocol limit is 5MB for optimized transmission." })
+      return
+    }
+
+    setIsUploading(true)
+    setUploadProgress(10)
+
+    try {
+      let mediaData = ""
+      let mediaType: 'image' | 'video' | 'audio' | 'file' = 'file'
+
+      if (file.type.startsWith('image/')) {
+        mediaType = 'image'
+        mediaData = await compressImage(file)
+      } else {
+        if (file.type.startsWith('video/')) mediaType = 'video'
+        else if (file.type.startsWith('audio/')) mediaType = 'audio'
+        
+        mediaData = await new Promise((resolve) => {
+          const reader = new FileReader()
+          reader.readAsDataURL(file)
+          reader.onload = () => resolve(reader.result as string)
+        })
+      }
+
+      setUploadProgress(60)
+
+      const chatId = getChatId(user.uid, activeChatId)
+      const newMessageRef = push(ref(db, `messages/${chatId}`))
+      const timestamp = serverTimestamp()
+
+      const msgData: any = {
+        messageId: newMessageRef.key,
+        senderId: user.uid,
+        receiverId: activeChatId,
+        text: mediaType === 'image' ? 'Image shared' : file.name,
+        timestamp: timestamp,
+        seen: false,
+        delivered: true,
+        edited: false,
+        deleted: false,
+        media: {
+          type: mediaType,
+          data: mediaData,
+          name: file.name,
+          size: file.size,
+          mimeType: file.type
+        }
+      }
+
+      await set(newMessageRef, msgData)
+      setUploadProgress(100)
+      
+      const updates: Record<string, any> = {}
+      const lastMsg = `[${mediaType.toUpperCase()}] ${file.name}`
+      updates[`user_chats/${user.uid}/${activeChatId}/lastMessage`] = lastMsg
+      updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
+      updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = lastMsg
+      updates[`user_chats/${activeChatId}/${user.uid}/timestamp`] = timestamp
+      update(ref(db), updates)
+
+      toast({ title: "Module Transmitted", description: `${mediaType} has been securely uploaded.` })
+    } catch (error) {
+      console.error(error)
+      toast({ variant: "destructive", title: "Transmission Failed", description: "Could not upload module to the Aether." })
+    } finally {
+      setTimeout(() => {
+        setIsUploading(false)
+        setUploadProgress(0)
+      }, 1000)
+    }
+  }
+
   const handleSendMessage = (e?: React.FormEvent) => {
     e?.preventDefault()
     if (!message.trim() || !user || !activeChatId) return
@@ -185,7 +315,6 @@ export default function Dashboard() {
     const chatId = getChatId(user.uid, activeChatId)
     
     if (editingMessage) {
-      // Handle Edit
       const updates: Record<string, any> = {}
       updates[`messages/${chatId}/${editingMessage.messageId}/text`] = message
       updates[`messages/${chatId}/${editingMessage.messageId}/edited`] = true
@@ -195,7 +324,6 @@ export default function Dashboard() {
       return
     }
 
-    // Handle New Message / Reply
     const newMessageRef = push(ref(db, `messages/${chatId}`))
     const timestamp = serverTimestamp()
 
@@ -224,13 +352,6 @@ export default function Dashboard() {
     updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
     updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = message
     updates[`user_chats/${activeChatId}/${user.uid}/timestamp`] = timestamp
-    
-    const receiverChatRef = ref(db, `user_chats/${activeChatId}/${user.uid}/unreadCount`)
-    onValue(receiverChatRef, (snap) => {
-      const currentCount = snap.val() || 0
-      updates[`user_chats/${activeChatId}/${user.uid}/unreadCount`] = currentCount + 1
-    }, { onlyOnce: true })
-
     update(ref(db), updates)
     
     setMessage('')
@@ -259,10 +380,12 @@ export default function Dashboard() {
         setEditingMessage(null)
         break
       case 'edit':
-        if (msg.senderId === user.uid) {
+        if (msg.senderId === user.uid && !msg.media) {
           setEditingMessage(msg)
           setMessage(msg.text)
           setReplyingTo(null)
+        } else if (msg.media) {
+          toast({ variant: "destructive", title: "Edit Restricted", description: "Media nodes cannot be edited post-transmission." })
         }
         break
       case 'copy':
@@ -272,13 +395,9 @@ export default function Dashboard() {
       case 'delete_everyone':
         update(ref(db, `messages/${chatId}/${msg.messageId}`), { 
           text: "Transmission Redacted", 
-          deleted: true 
+          deleted: true,
+          media: null 
         })
-        break
-      case 'delete_me':
-        // Realtime DB doesn't easily support "delete for me" without complex structures
-        // For MVP, we'll just redacted it for everyone or notify the user
-        toast({ title: "Protocol Limitation", description: "Localized redaction pending node update." })
         break
       case 'pin':
         update(ref(db, `messages/${chatId}/${msg.messageId}`), { isPinned: !msg.isPinned })
@@ -287,11 +406,6 @@ export default function Dashboard() {
         update(ref(db, `messages/${chatId}/${msg.messageId}`), { isStarred: !msg.isStarred })
         break
     }
-  }
-
-  const onEmojiClick = (emojiData: any) => {
-    setMessage(prev => prev + emojiData.emoji)
-    setShowEmojiPicker(false)
   }
 
   const sortedUsers = useMemo(() => {
@@ -326,6 +440,56 @@ export default function Dashboard() {
   if (!user) return null
 
   const isUserOnline = currentUserData?.onlineStatus === 'online'
+
+  // Render Media Helpers
+  const renderMedia = (media: any) => {
+    if (!media) return null
+    
+    switch (media.type) {
+      case 'image':
+        return (
+          <div className="relative group/media rounded-xl overflow-hidden cursor-pointer" onClick={() => setPreviewMedia(media)}>
+            <img src={media.data} alt={media.name} className="max-w-full h-auto rounded-xl border border-white/10 hover:border-primary/40 transition-all duration-500" />
+            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover/media:opacity-100 flex items-center justify-center transition-all">
+              <Maximize2 className="w-6 h-6 text-white" />
+            </div>
+          </div>
+        )
+      case 'video':
+        return (
+          <div className="relative rounded-xl overflow-hidden border border-white/10 bg-black/20">
+            <video src={media.data} controls className="max-w-full max-h-[300px] rounded-xl" />
+          </div>
+        )
+      case 'audio':
+        return (
+          <div className="flex items-center gap-3 p-3 bg-white/5 rounded-xl border border-white/10 min-w-[200px]">
+            <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center">
+              <Mic className="w-5 h-5 text-primary" />
+            </div>
+            <audio src={media.data} controls className="h-8 w-full filter invert" />
+          </div>
+        )
+      case 'file':
+      default:
+        return (
+          <a 
+            href={media.data} 
+            download={media.name} 
+            className="flex items-center gap-4 p-4 bg-white/5 border border-white/10 rounded-xl hover:bg-white/10 transition-all group/file"
+          >
+            <div className="w-12 h-12 rounded-lg bg-white/5 flex items-center justify-center group-hover/file:bg-primary/20 transition-all">
+              <FileText className="w-6 h-6 text-white/40 group-hover/file:text-primary" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold text-white truncate">{media.name}</p>
+              <p className="text-[10px] text-white/20 uppercase tracking-widest">{(media.size / 1024).toFixed(1)} KB</p>
+            </div>
+            <Download className="w-5 h-5 text-white/20 group-hover/file:text-white" />
+          </a>
+        )
+    }
+  }
 
   return (
     <div className="h-screen bg-background flex p-2 md:p-4 gap-2 md:gap-4 overflow-hidden relative">
@@ -502,11 +666,11 @@ export default function Dashboard() {
                 <div className="flex items-center gap-1 md:gap-4">
                   <div className="hidden lg:flex relative">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/20" />
-                    <Input 
+                    <input 
                       value={msgSearchQuery}
                       onChange={(e) => setMsgSearchQuery(e.target.value)}
                       placeholder="Search Chat..."
-                      className="h-9 bg-white/5 border-white/5 pl-9 w-40 text-xs text-white focus:w-60 transition-all"
+                      className="h-9 bg-white/5 border border-white/5 pl-9 w-40 rounded-xl text-xs text-white focus:w-60 transition-all outline-none"
                     />
                   </div>
                   <div className="flex items-center gap-1 md:gap-2">
@@ -538,13 +702,15 @@ export default function Dashboard() {
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <div className={cn(
-                              "p-3 md:p-4 text-xs md:text-sm leading-relaxed shadow-xl backdrop-blur-md rounded-2xl cursor-pointer transition-all hover:scale-[1.02]",
+                              "p-3 md:p-4 text-xs md:text-sm leading-relaxed shadow-xl backdrop-blur-md rounded-2xl cursor-pointer transition-all hover:scale-[1.02] flex flex-col gap-2",
                               isMe 
                               ? "bg-primary/20 border border-primary/20 text-white/90 rounded-br-none neon-glow-purple/10" 
                               : "bg-white/5 border border-white/5 text-white/80 rounded-bl-none",
                               msg.isStarred && "ring-1 ring-yellow-500/30"
                             )}>
-                              {msg.text}
+                              {msg.media ? renderMedia(msg.media) : (
+                                <span>{msg.text}</span>
+                              )}
                               {msg.edited && <span className="text-[8px] opacity-30 italic ml-2">(edited)</span>}
                             </div>
                           </DropdownMenuTrigger>
@@ -552,7 +718,7 @@ export default function Dashboard() {
                             <DropdownMenuItem onClick={() => handleAction('reply', msg)} className="gap-2 cursor-pointer focus:bg-primary/20">
                               <Reply className="w-3.5 h-3.5" /> Reply
                             </DropdownMenuItem>
-                            {isMe && (
+                            {isMe && !msg.media && (
                               <DropdownMenuItem onClick={() => handleAction('edit', msg)} className="gap-2 cursor-pointer focus:bg-primary/20">
                                 <Edit2 className="w-3.5 h-3.5" /> Edit
                               </DropdownMenuItem>
@@ -592,6 +758,18 @@ export default function Dashboard() {
               </div>
 
               {/* Advanced UI Layers */}
+              {isUploading && (
+                <div className="px-6 py-3 bg-primary/10 border-t border-primary/20 animate-in slide-in-from-bottom-2">
+                  <div className="flex items-center justify-between mb-2">
+                    <p className="text-[10px] font-bold text-primary uppercase tracking-[0.2em] flex items-center gap-2">
+                      <Loader2 className="w-3 h-3 animate-spin" /> Transmission in progress...
+                    </p>
+                    <span className="text-[10px] font-bold text-primary">{uploadProgress}%</span>
+                  </div>
+                  <Progress value={uploadProgress} className="h-1 bg-white/5" />
+                </div>
+              )}
+
               {replyingTo && (
                 <div className="px-6 py-2 bg-primary/10 border-t border-primary/20 flex items-center justify-between animate-in slide-in-from-bottom-2">
                   <div className="flex items-center gap-3">
@@ -626,10 +804,25 @@ export default function Dashboard() {
               <form onSubmit={handleSendMessage} className="p-4 md:p-6 border-t border-white/5 bg-white/[0.01]">
                 <div className="glass bg-white/[0.03] p-1 md:p-1.5 rounded-[1.5rem] md:rounded-[2rem] border-white/5 flex items-center gap-1 md:gap-2 focus-within:border-primary/30 focus-within:bg-white/[0.05] transition-all group">
                   <div className="flex items-center gap-0.5 md:gap-1 pl-1 md:pl-3">
-                    <button type="button" className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
+                    <input 
+                      type="file" 
+                      ref={fileInputRef} 
+                      className="hidden" 
+                      onChange={handleFileUpload}
+                      accept="image/*,video/*,audio/*,.pdf,.txt,.zip,.doc,.docx"
+                    />
+                    <button 
+                      type="button" 
+                      onClick={() => fileInputRef.current?.click()}
+                      className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all"
+                    >
                       <Paperclip className="w-4 h-4 md:w-5 md:h-5" />
                     </button>
-                    <button type="button" className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
+                    <button 
+                      type="button" 
+                      onClick={() => fileInputRef.current?.click()}
+                      className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all"
+                    >
                       <ImageIcon className="w-4 h-4 md:w-5 md:h-5" />
                     </button>
                   </div>
@@ -652,7 +845,7 @@ export default function Dashboard() {
                       </PopoverTrigger>
                       <PopoverContent className="p-0 border-none bg-transparent shadow-none w-auto" side="top">
                         <EmojiPicker 
-                          onEmojiClick={onEmojiClick}
+                          onEmojiClick={(emojiData) => setMessage(prev => prev + emojiData.emoji)}
                           theme={Theme.DARK}
                           skinTonesDisabled
                           searchDisabled
@@ -756,6 +949,23 @@ export default function Dashboard() {
            )}
         </GlassCard>
       </aside>
+
+      {/* Media Preview Modal */}
+      <Dialog open={!!previewMedia} onOpenChange={() => setPreviewMedia(null)}>
+        <DialogContent className="max-w-[90vw] md:max-w-4xl p-0 border-none bg-black/80 backdrop-blur-xl overflow-hidden rounded-3xl">
+          <div className="relative aspect-video flex items-center justify-center p-4">
+            <button onClick={() => setPreviewMedia(null)} className="absolute top-4 right-4 z-50 p-2 rounded-full bg-black/40 text-white hover:bg-black/60 transition-all">
+              <X className="w-6 h-6" />
+            </button>
+            {previewMedia?.type === 'image' && (
+              <img src={previewMedia.data} alt={previewMedia.name} className="max-w-full max-h-[80vh] rounded-2xl shadow-2xl" />
+            )}
+            {previewMedia?.type === 'video' && (
+              <video src={previewMedia.data} controls autoPlay className="max-w-full max-h-[80vh] rounded-2xl shadow-2xl" />
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }
