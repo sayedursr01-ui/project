@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { MessageSquare, Mail, Lock, User, Github, Chrome, ArrowLeft, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useAuth, useDatabase, useUser, useFirebase } from '@/firebase'
+import { useFirebase, useUser } from '@/firebase'
 import { 
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword,
@@ -165,11 +165,16 @@ export default function AuthPage() {
         }
         await set(ref(db, `users/${user.uid}`), userData)
         await set(ref(db, `usernames/${baseUsername}`), user.uid)
+      } else {
+        // Just update online status for existing users
+        await set(ref(db, `users/${user.uid}/onlineStatus`), 'online')
+        await set(ref(db, `users/${user.uid}/lastSeen`), serverTimestamp())
       }
 
       toast({ title: "Google Uplink Active", description: "Successfully synced with Google identity." })
       router.push('/dashboard')
     } catch (error: any) {
+      console.error(error)
       toast({ variant: "destructive", title: "Provider Error", description: error.message })
     } finally {
       setLoading(false)

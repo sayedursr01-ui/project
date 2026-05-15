@@ -34,6 +34,7 @@ import { ref, onValue, off } from 'firebase/database'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { useIsMobile } from '@/hooks/use-mobile'
+import { usePresence } from '@/hooks/use-presence'
 
 const CHATS = [
   { id: 1, name: 'Cipher Ghost', status: 'online', lastMsg: 'The uplink is stable.', time: '2m', unread: 3, type: 'direct' },
@@ -53,6 +54,9 @@ export default function Dashboard() {
   const { auth, db } = useFirebase()
   const { user, loading } = useUser()
   const router = useRouter()
+
+  // Initialize Realtime Presence Tracking
+  usePresence()
 
   useEffect(() => {
     if (!loading && !user) {
@@ -95,6 +99,8 @@ export default function Dashboard() {
   }
 
   if (!user) return null
+
+  const isUserOnline = userData?.onlineStatus === 'online'
 
   return (
     <div className="h-screen bg-background flex p-2 md:p-4 gap-2 md:gap-4 overflow-hidden relative">
@@ -182,7 +188,7 @@ export default function Dashboard() {
                     <AvatarFallback>{chat.name[0]}</AvatarFallback>
                   </Avatar>
                   <div className={`absolute bottom-0 right-0 w-2.5 h-2.5 md:w-3 md:h-3 rounded-full border-2 border-card ${
-                    chat.status === 'online' ? 'bg-green-500' : chat.status === 'away' ? 'bg-yellow-500' : 'bg-white/20'
+                    chat.status === 'online' ? 'bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]' : chat.status === 'away' ? 'bg-yellow-500 shadow-[0_0_8px_rgba(234,179,8,0.6)]' : 'bg-white/20'
                   }`} />
                 </div>
                 <div className="flex-1 min-w-0">
@@ -204,15 +210,21 @@ export default function Dashboard() {
           </div>
 
           <div className="p-3 md:p-4 border-t border-white/5">
-             <div className="glass bg-white/[0.02] p-3 md:p-4 rounded-2xl flex items-center gap-3 md:gap-4">
-                <Avatar className="w-8 h-8 md:w-10 md:h-10 border border-white/10">
-                   <AvatarImage src={userData?.profilePhoto || "https://picsum.photos/seed/user1/200"} />
-                   <AvatarFallback>{userData?.name?.[0] || 'U'}</AvatarFallback>
-                </Avatar>
+             <div className="glass bg-white/[0.02] p-3 md:p-4 rounded-2xl flex items-center gap-3 md:gap-4 group relative overflow-hidden">
+                <div className="relative flex-shrink-0">
+                  <Avatar className="w-8 h-8 md:w-10 md:h-10 border border-white/10 group-hover:border-primary/50 transition-all">
+                    <AvatarImage src={userData?.profilePhoto || "https://picsum.photos/seed/user1/200"} />
+                    <AvatarFallback>{userData?.name?.[0] || 'U'}</AvatarFallback>
+                  </Avatar>
+                  {isUserOnline && (
+                    <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-green-500 rounded-full border-2 border-[#050608] animate-status-pulse shadow-[0_0_10px_rgba(34,197,94,1)]" />
+                  )}
+                </div>
                 <div className="flex-1 min-w-0">
                   <p className="text-[11px] md:text-xs font-bold text-white truncate">{userData?.username || 'Cipher_User'}</p>
-                  <p className="text-[9px] md:text-[10px] text-green-500 uppercase tracking-widest font-bold flex items-center gap-1">
-                    <span className="w-1 h-1 rounded-full bg-green-500 animate-pulse" /> Uplink Active
+                  <p className={`text-[9px] md:text-[10px] uppercase tracking-widest font-bold flex items-center gap-1.5 ${isUserOnline ? 'text-green-500' : 'text-white/20'}`}>
+                    <span className={`w-1.5 h-1.5 rounded-full ${isUserOnline ? 'bg-green-500 animate-pulse shadow-[0_0_8px_rgba(34,197,94,0.6)]' : 'bg-white/20'}`} /> 
+                    {isUserOnline ? 'Active Uplink' : 'Dormant Node'}
                   </p>
                 </div>
                 <button onClick={handleLogout} className="sm:hidden p-1.5 text-destructive/60 hover:text-destructive">
@@ -238,10 +250,15 @@ export default function Dashboard() {
                   <ArrowLeft className="w-5 h-5" />
                 </button>
               )}
-              <Avatar className="w-10 h-10 md:w-12 md:h-12 border-2 border-primary/20">
-                <AvatarImage src={`https://picsum.photos/seed/${activeChat.id}/200`} />
-                <AvatarFallback>{activeChat.name[0]}</AvatarFallback>
-              </Avatar>
+              <div className="relative">
+                <Avatar className="w-10 h-10 md:w-12 md:h-12 border-2 border-primary/20">
+                  <AvatarImage src={`https://picsum.photos/seed/${activeChat.id}/200`} />
+                  <AvatarFallback>{activeChat.name[0]}</AvatarFallback>
+                </Avatar>
+                {activeChat.status === 'online' && (
+                  <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-500 rounded-full border-2 border-[#050608] shadow-[0_0_10px_rgba(34,197,94,0.8)]" />
+                )}
+              </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                    <h3 className="text-base md:text-lg font-headline font-bold text-white leading-none truncate">{activeChat.name}</h3>
@@ -250,8 +267,8 @@ export default function Dashboard() {
                    </Badge>
                 </div>
                 <p className="text-[10px] md:text-xs text-white/40 mt-1 flex items-center gap-1.5">
-                   <span className="w-1.5 h-1.5 rounded-full bg-green-500" />
-                   {activeChat.status === 'online' ? 'Uplink Established' : 'Latency Detected'}
+                   <span className={`w-1.5 h-1.5 rounded-full ${activeChat.status === 'online' ? 'bg-green-500' : 'bg-white/20'}`} />
+                   {activeChat.status === 'online' ? 'Uplink Established' : `Last seen ${activeChat.time} ago`}
                 </p>
               </div>
             </div>
