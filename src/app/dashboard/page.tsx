@@ -75,7 +75,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Progress } from "@/components/ui/progress"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/dialog"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
@@ -382,7 +382,6 @@ export default function Dashboard() {
         }
       } else if (data.status === 'accepted' && data.callerId === user.uid) {
         // Call Accepted by target
-        // FIX: Check signalingState to avoid "Called in wrong state: stable" error
         if (data.answer && peerConnectionRef.current && peerConnectionRef.current.signalingState === 'have-local-offer') {
           try {
             await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(data.answer))
@@ -401,14 +400,13 @@ export default function Dashboard() {
     const candidatesRef = ref(db, `call_candidates/${user.uid}`)
     const candidatesUnsubscribe = onValue(candidatesRef, (snapshot) => {
       const data = snapshot.val()
-      // FIX: Only process candidates if remoteDescription is already set
       if (data && peerConnectionRef.current && peerConnectionRef.current.remoteDescription) {
         Object.values(data).forEach(async (candidate: any) => {
           try {
             await peerConnectionRef.current?.addIceCandidate(new RTCIceCandidate(candidate))
           } catch (e) { console.error("Error adding ice candidate", e) }
         })
-        remove(candidatesRef) // Clear them once processed
+        remove(candidatesRef)
       }
     })
 
@@ -791,7 +789,6 @@ export default function Dashboard() {
       }
       await set(newMessageRef, msgData)
       
-      // Trigger notification logic
       if (activeChatType === 'direct') {
         push(ref(db, `notifications/${activeChatId}`), {
           type: 'message',
@@ -815,8 +812,10 @@ export default function Dashboard() {
           updates[`user_groups/${uid}/${activeChatId}/lastMessage`] = lastMsg
           updates[`user_groups/${uid}/${activeChatId}/timestamp`] = timestamp
           if (uid !== user.uid) {
-            const currentUnread = (groupMetadata[activeChatId]?.unreadCount || 0)
-            updates[`user_groups/${uid}/${activeChatId}/unreadCount`] = currentUnread + 1
+            get(ref(db, `user_groups/${uid}/${activeChatId}/unreadCount`)).then(s => {
+              const currentUnread = s.val() || 0
+              update(ref(db, `user_groups/${uid}/${activeChatId}`), { unreadCount: currentUnread + 1 })
+            })
             
             push(ref(db, `notifications/${uid}`), {
               type: 'message',
@@ -858,7 +857,6 @@ export default function Dashboard() {
 
     set(newMessageRef, msgData)
 
-    // Trigger notification logic
     if (activeChatType === 'direct') {
       push(ref(db, `notifications/${activeChatId}`), {
         type: 'message',
