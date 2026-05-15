@@ -14,44 +14,44 @@ import {
   ImageIcon, 
   Paperclip, 
   Smile, 
-  Mic,
-  MicOff,
-  Video,
-  VideoOff,
-  Phone,
-  PhoneOff,
-  LayoutGrid,
-  Hash,
-  Users,
-  Bell,
-  LogOut,
-  ChevronDown,
-  Loader2,
-  ArrowLeft,
-  Check,
-  CheckCheck,
-  Reply,
-  Edit2,
-  Trash2,
-  Copy,
-  Pin,
-  Star,
-  X,
-  FileText,
-  Play,
-  Pause,
-  Download,
-  Eye,
-  Maximize2,
-  Square,
-  Trash,
-  Plus,
-  UserPlus,
-  ShieldCheck,
-  Info,
-  CircleHelp,
-  Volume2,
-  VolumeX
+  Mic, 
+  MicOff, 
+  Video, 
+  VideoOff, 
+  Phone, 
+  PhoneOff, 
+  LayoutGrid, 
+  Hash, 
+  Users, 
+  Bell, 
+  LogOut, 
+  ChevronDown, 
+  Loader2, 
+  ArrowLeft, 
+  Check, 
+  CheckCheck, 
+  Reply, 
+  Edit2, 
+  Trash2, 
+  Copy, 
+  Pin, 
+  Star, 
+  X, 
+  FileText, 
+  Play, 
+  Pause, 
+  Download, 
+  Eye, 
+  Maximize2, 
+  Square, 
+  Trash, 
+  Plus, 
+  UserPlus, 
+  ShieldCheck, 
+  Info, 
+  CircleHelp, 
+  Volume2, 
+  VolumeX 
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -442,8 +442,8 @@ export default function Dashboard() {
 
       const callData = {
         callerId: user.uid,
-        callerName: currentUserData.username,
-        callerPhoto: currentUserData.profilePhoto,
+        callerName: currentUserData?.username || 'Node',
+        callerPhoto: currentUserData?.profilePhoto || '',
         type,
         status: 'calling',
         offer: { sdp: offer.sdp, type: offer.type },
@@ -624,11 +624,11 @@ export default function Dashboard() {
       if (action === 'leave') {
         await remove(ref(db, `user_groups/${user.uid}/${activeChatId}`))
         await remove(ref(db, `groups/${activeChatId}/members/${user.uid}`))
-        if (group.admins?.[user.uid]) await remove(ref(db, `groups/${activeChatId}/admins/${user.uid}`))
+        if (group?.admins?.[user.uid]) await remove(ref(db, `groups/${activeChatId}/admins/${user.uid}`))
         setActiveChatId(null)
         setShowGroupInfo(false)
       } else if (action === 'delete' && isAdmin) {
-        const members = Object.keys(group.members)
+        const members = Object.keys(group?.members || {})
         const updates: Record<string, any> = {}
         members.forEach(uid => updates[`user_groups/${uid}/${activeChatId}`] = null)
         updates[`groups/${activeChatId}`] = null
@@ -643,7 +643,7 @@ export default function Dashboard() {
     } catch (e) { console.error(e) }
   }
 
-  // Existing Voice/Media Logic (Condensed for space)
+  // Voice/Media Logic
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -709,8 +709,8 @@ export default function Dashboard() {
         updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = lastMsg
         updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
         updates[`user_chats/${activeChatId}/${user.uid}/timestamp`] = timestamp
-      } else {
-        Object.keys(activeEntity.members).forEach(uid => {
+      } else if (activeEntity) {
+        Object.keys(activeEntity.members || {}).forEach(uid => {
           updates[`user_groups/${uid}/${activeChatId}/lastMessage`] = lastMsg
           updates[`user_groups/${uid}/${activeChatId}/timestamp`] = timestamp
           if (uid !== user.uid) {
@@ -752,8 +752,8 @@ export default function Dashboard() {
       updates[`user_chats/${user.uid}/${activeChatId}/lastMessage`] = message
       updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = message
       updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
-    } else {
-      Object.keys(activeEntity.members).forEach(uid => {
+    } else if (activeEntity) {
+      Object.keys(activeEntity.members || {}).forEach(uid => {
         updates[`user_groups/${uid}/${activeChatId}/lastMessage`] = message
         updates[`user_groups/${uid}/${activeChatId}/timestamp`] = timestamp
         if (uid !== user.uid) {
@@ -791,8 +791,13 @@ export default function Dashboard() {
 
   const sortedUsers = useMemo(() => {
     const queryLower = searchQuery.toLowerCase()
-    return [...allUsers].sort((a, b) => (chatMetadata[b.uid]?.timestamp || 0) - (chatMetadata[a.uid]?.timestamp || 0))
-      .filter(u => (u.name || "").toLowerCase().includes(queryLower) || (u.username || "").toLowerCase().includes(queryLower))
+    return [...allUsers]
+      .sort((a, b) => (chatMetadata[b.uid]?.timestamp || 0) - (chatMetadata[a.uid]?.timestamp || 0))
+      .filter(u => {
+        const nameMatch = (u.name || "").toLowerCase().includes(queryLower)
+        const usernameMatch = (u.username || "").toLowerCase().includes(queryLower)
+        return nameMatch || usernameMatch
+      })
   }, [allUsers, chatMetadata, searchQuery])
 
   const sortedGroups = useMemo(() => {
@@ -803,13 +808,13 @@ export default function Dashboard() {
 
   const filteredMessages = useMemo(() => {
     if (!msgSearchQuery.trim()) return messages
-    return messages.filter(m => m.text.toLowerCase().includes(msgSearchQuery.toLowerCase()))
+    return messages.filter(m => (m.text || "").toLowerCase().includes(msgSearchQuery.toLowerCase()))
   }, [messages, msgSearchQuery])
 
   const renderMedia = (media: any) => {
     if (!media) return null
     switch (media.type) {
-      case 'image': return <div className="relative rounded-xl overflow-hidden cursor-pointer" onClick={() => setPreviewMedia(media)}><img src={media.data} className="max-w-full rounded-xl border border-white/10" /></div>
+      case 'image': return <div className="relative rounded-xl overflow-hidden cursor-pointer" onClick={() => setPreviewMedia(media)}><img src={media.data} className="max-w-full rounded-xl border border-white/10" alt="Transmission" /></div>
       case 'video': return <div className="rounded-xl overflow-hidden border border-white/10 bg-black/20"><video src={media.data} controls className="max-w-full max-h-[300px]" /></div>
       case 'audio': return <FuturisticAudioPlayer src={media.data} name={media.name} />
       default: return <div className="flex items-center gap-4 p-4 bg-white/5 border border-white/10 rounded-xl"><FileText className="w-6 h-6 text-white/40" /><div><p className="text-sm font-bold text-white">{media.name}</p></div></div>
@@ -1107,7 +1112,7 @@ export default function Dashboard() {
                 <div>
                   <h4 className="text-[10px] font-bold text-white/30 uppercase tracking-[0.2em] mb-4">Cluster Operatives</h4>
                   <div className="space-y-3">
-                    {Object.keys(activeEntity.members).map(uid => {
+                    {Object.keys(activeEntity?.members || {}).map(uid => {
                       const u = allUsers.find(user => user.uid === uid) || (uid === user.uid ? currentUserData : null)
                       if (!u) return null
                       const isAdmin = activeEntity.admins?.[uid]
