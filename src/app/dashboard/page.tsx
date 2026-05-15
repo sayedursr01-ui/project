@@ -15,8 +15,11 @@ import {
   Paperclip, 
   Smile, 
   Mic,
+  MicOff,
   Video,
+  VideoOff,
   Phone,
+  PhoneOff,
   LayoutGrid,
   Hash,
   Users,
@@ -46,7 +49,9 @@ import {
   UserPlus,
   ShieldCheck,
   Info,
-  CircleHelp
+  CircleHelp,
+  Volume2,
+  VolumeX
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -74,6 +79,14 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
+
+// WebRTC Configuration
+const RTC_CONFIG = {
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+  ],
+}
 
 // Custom Audio Player Component
 function FuturisticAudioPlayer({ src, name }: { src: string, name?: string }) {
@@ -198,6 +211,32 @@ export default function Dashboard() {
   const analyserRef = useRef<AnalyserNode | null>(null)
   const animationFrameRef = useRef<number | null>(null)
   
+  // Call State
+  const [callState, setCallState] = useState<{
+    status: 'idle' | 'ringing' | 'calling' | 'connected' | 'ended',
+    type: 'audio' | 'video',
+    targetId: string | null,
+    targetData: any | null,
+    isMuted: boolean,
+    isCameraOff: boolean,
+    duration: number
+  }>({
+    status: 'idle',
+    type: 'audio',
+    targetId: null,
+    targetData: null,
+    isMuted: false,
+    isCameraOff: false,
+    duration: 0
+  })
+
+  const peerConnectionRef = useRef<RTCPeerConnection | null>(null)
+  const localStreamRef = useRef<MediaStream | null>(null)
+  const remoteStreamRef = useRef<MediaStream | null>(null)
+  const localVideoRef = useRef<HTMLVideoElement | null>(null)
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null)
+  const callIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -246,6 +285,66 @@ export default function Dashboard() {
     })
     return () => off(userGroupsRef)
   }, [user, db])
+
+  // Call Listener
+  useEffect(() => {
+    if (!user || !db) return
+    const callRef = ref(db, `calls/${user.uid}`)
+    const unsubscribe = onValue(callRef, async (snapshot) => {
+      const data = snapshot.val()
+      if (!data) {
+        if (callState.status !== 'idle') cleanupCall()
+        return
+      }
+
+      if (data.status === 'calling' && data.callerId !== user.uid) {
+        // Incoming Call
+        const caller = allUsers.find(u => u.uid === data.callerId)
+        setCallState(prev => ({
+          ...prev,
+          status: 'ringing',
+          type: data.type,
+          targetId: data.callerId,
+          targetData: caller || { username: data.callerName, profilePhoto: data.callerPhoto }
+        }))
+      } else if (data.status === 'accepted' && data.callerId === user.uid) {
+        // Call Accepted by target
+        if (data.answer && peerConnectionRef.current) {
+          await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(data.answer))
+          setCallState(prev => ({ ...prev, status: 'connected' }))
+          startCallTimer()
+        }
+      } else if (data.status === 'ended') {
+        cleanupCall()
+      }
+    })
+
+    // Listen for ICE candidates
+    const candidatesRef = ref(db, `call_candidates/${user.uid}`)
+    const candidatesUnsubscribe = onValue(candidatesRef, (snapshot) => {
+      const data = snapshot.val()
+      if (data && peerConnectionRef.current) {
+        Object.values(data).forEach(async (candidate: any) => {
+          try {
+            await peerConnectionRef.current?.addIceCandidate(new RTCIceCandidate(candidate))
+          } catch (e) { console.error("Error adding ice candidate", e) }
+        })
+        remove(candidatesRef)
+      }
+    })
+
+    return () => {
+      off(callRef)
+      off(candidatesRef)
+    }
+  }, [user, db, allUsers, callState.status])
+
+  const startCallTimer = () => {
+    if (callIntervalRef.current) clearInterval(callIntervalRef.current)
+    callIntervalRef.current = setInterval(() => {
+      setCallState(prev => ({ ...prev, duration: prev.duration + 1 }))
+    }, 1000)
+  }
 
   const getChatId = (uid1: string, uid2: string) => [uid1, uid2].sort().join('_')
 
@@ -300,6 +399,176 @@ export default function Dashboard() {
       await signOut(auth)
       router.push('/auth')
     } catch (e) { console.error(e) }
+  }
+
+  // Calling Logic
+  const initiateCall = async (type: 'audio' | 'video') => {
+    if (!user || !activeChatId || activeChatType !== 'direct' || !activeEntity) return
+    
+    setCallState(prev => ({
+      ...prev,
+      status: 'calling',
+      type,
+      targetId: activeChatId,
+      targetData: activeEntity
+    }))
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        audio: true, 
+        video: type === 'video' 
+      })
+      localStreamRef.current = stream
+      if (localVideoRef.current) localVideoRef.current.srcObject = stream
+
+      const pc = new RTCPeerConnection(RTC_CONFIG)
+      peerConnectionRef.current = pc
+
+      stream.getTracks().forEach(track => pc.addTrack(track, stream))
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          push(ref(db, `call_candidates/${activeChatId}`), event.candidate.toJSON())
+        }
+      }
+
+      pc.ontrack = (event) => {
+        remoteStreamRef.current = event.streams[0]
+        if (remoteVideoRef.current) remoteVideoRef.current.srcObject = event.streams[0]
+      }
+
+      const offer = await pc.createOffer()
+      await pc.setLocalDescription(offer)
+
+      const callData = {
+        callerId: user.uid,
+        callerName: currentUserData.username,
+        callerPhoto: currentUserData.profilePhoto,
+        type,
+        status: 'calling',
+        offer: { sdp: offer.sdp, type: offer.type },
+        timestamp: serverTimestamp()
+      }
+
+      await set(ref(db, `calls/${activeChatId}`), callData)
+      await set(ref(db, `calls/${user.uid}`), { ...callData, status: 'calling_out' })
+
+    } catch (e) {
+      console.error(e)
+      toast({ variant: "destructive", title: "Media Access Denied", description: "Protocol requires camera/mic permissions." })
+      setCallState(prev => ({ ...prev, status: 'idle' }))
+    }
+  }
+
+  const acceptCall = async () => {
+    if (!user || !callState.targetId || !db) return
+    
+    try {
+      const callSnap = await get(ref(db, `calls/${user.uid}`))
+      const callData = callSnap.val()
+      if (!callData) return
+
+      const stream = await navigator.mediaDevices.getUserMedia({ 
+        audio: true, 
+        video: callData.type === 'video' 
+      })
+      localStreamRef.current = stream
+      if (localVideoRef.current) localVideoRef.current.srcObject = stream
+
+      const pc = new RTCPeerConnection(RTC_CONFIG)
+      peerConnectionRef.current = pc
+
+      stream.getTracks().forEach(track => pc.addTrack(track, stream))
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          push(ref(db, `call_candidates/${callData.callerId}`), event.candidate.toJSON())
+        }
+      }
+
+      pc.ontrack = (event) => {
+        remoteStreamRef.current = event.streams[0]
+        if (remoteVideoRef.current) remoteVideoRef.current.srcObject = event.streams[0]
+      }
+
+      await pc.setRemoteDescription(new RTCSessionDescription(callData.offer))
+      const answer = await pc.createAnswer()
+      await pc.setLocalDescription(answer)
+
+      const updateData = {
+        status: 'accepted',
+        answer: { sdp: answer.sdp, type: answer.type }
+      }
+
+      await update(ref(db, `calls/${user.uid}`), updateData)
+      await update(ref(db, `calls/${callData.callerId}`), updateData)
+      
+      setCallState(prev => ({ ...prev, status: 'connected' }))
+      startCallTimer()
+
+    } catch (e) {
+      console.error(e)
+      rejectCall()
+    }
+  }
+
+  const rejectCall = async () => {
+    if (!user || !callState.targetId) return
+    const callSnap = await get(ref(db, `calls/${user.uid}`))
+    const data = callSnap.val()
+    if (data) {
+      const targetId = data.callerId === user.uid ? data.receiverId : data.callerId
+      await remove(ref(db, `calls/${user.uid}`))
+      if (targetId) await remove(ref(db, `calls/${targetId}`))
+    }
+    cleanupCall()
+  }
+
+  const endCall = async () => {
+    if (!user || !callState.targetId) return
+    await remove(ref(db, `calls/${user.uid}`))
+    await remove(ref(db, `calls/${callState.targetId}`))
+    cleanupCall()
+  }
+
+  const cleanupCall = () => {
+    if (peerConnectionRef.current) peerConnectionRef.current.close()
+    if (localStreamRef.current) localStreamRef.current.getTracks().forEach(t => t.stop())
+    if (callIntervalRef.current) clearInterval(callIntervalRef.current)
+    
+    peerConnectionRef.current = null
+    localStreamRef.current = null
+    remoteStreamRef.current = null
+    
+    setCallState({
+      status: 'idle',
+      type: 'audio',
+      targetId: null,
+      targetData: null,
+      isMuted: false,
+      isCameraOff: false,
+      duration: 0
+    })
+  }
+
+  const toggleMute = () => {
+    if (localStreamRef.current) {
+      const audioTrack = localStreamRef.current.getAudioTracks()[0]
+      if (audioTrack) {
+        audioTrack.enabled = !audioTrack.enabled
+        setCallState(prev => ({ ...prev, isMuted: !audioTrack.enabled }))
+      }
+    }
+  }
+
+  const toggleCamera = () => {
+    if (localStreamRef.current) {
+      const videoTrack = localStreamRef.current.getVideoTracks()[0]
+      if (videoTrack) {
+        videoTrack.enabled = !videoTrack.enabled
+        setCallState(prev => ({ ...prev, isCameraOff: !videoTrack.enabled }))
+      }
+    }
   }
 
   // Cluster Creation
@@ -647,8 +916,13 @@ export default function Dashboard() {
                   <div className="hidden lg:flex relative"><Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/20" />
                     <input value={msgSearchQuery} onChange={e => setMsgSearchQuery(e.target.value)} placeholder="Search..." className="h-9 bg-white/5 border border-white/5 pl-9 w-40 rounded-xl text-xs text-white focus:w-60 transition-all outline-none" />
                   </div>
+                  {activeChatType === 'direct' && (
+                    <>
+                      <button onClick={() => initiateCall('audio')} className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60"><Phone className="w-5 h-5" /></button>
+                      <button onClick={() => initiateCall('video')} className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60"><Video className="w-5 h-5" /></button>
+                    </>
+                  )}
                   {activeChatType === 'group' && <button onClick={() => setShowGroupInfo(true)} className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60"><Info className="w-5 h-5" /></button>}
-                  <button className="p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60"><Phone className="w-5 h-5" /></button>
                 </div>
               </div>
 
@@ -719,6 +993,76 @@ export default function Dashboard() {
           )}
         </GlassCard>
       </main>
+
+      {/* Call Overlay UI */}
+      {callState.status !== 'idle' && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 md:p-12 animate-in fade-in zoom-in duration-300">
+          <div className="absolute inset-0 bg-black/90 backdrop-blur-3xl" />
+          
+          <GlassCard className="relative w-full max-w-4xl h-full flex flex-col items-center justify-between p-8 md:p-12 border-primary/20 shadow-[0_0_100px_rgba(var(--primary),0.1)] overflow-hidden">
+            <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
+            
+            <div className="flex flex-col items-center text-center gap-6 mt-12">
+              <div className="relative">
+                <div className={cn("absolute inset-0 bg-primary/30 rounded-full blur-3xl", callState.status === 'ringing' ? "animate-pulse" : "")} />
+                <Avatar className="w-40 h-40 border-4 border-primary/20 shadow-2xl">
+                  <AvatarImage src={callState.targetData?.profilePhoto} />
+                  <AvatarFallback className="bg-primary/10 text-4xl text-white font-bold">{callState.targetData?.username?.[0]}</AvatarFallback>
+                </Avatar>
+                {callState.status === 'connected' && callState.type === 'video' && (
+                  <div className="absolute inset-0 rounded-full overflow-hidden border-2 border-white/10">
+                    <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
+                  </div>
+                )}
+              </div>
+              <div>
+                <h2 className="text-4xl font-headline font-bold text-white mb-2">{callState.targetData?.username}</h2>
+                <p className="text-primary font-bold uppercase tracking-[0.3em] text-xs">
+                  {callState.status === 'ringing' ? "Incoming Link" : 
+                   callState.status === 'calling' ? "Initiating Uplink" : 
+                   callState.status === 'connected' ? `Connection Active (${Math.floor(callState.duration / 60)}:${String(callState.duration % 60).padStart(2, '0')})` : "Syncing..."}
+                </p>
+              </div>
+            </div>
+
+            {callState.status === 'connected' && callState.type === 'video' && (
+              <div className="absolute bottom-32 right-8 w-48 h-32 rounded-2xl border-2 border-white/10 overflow-hidden shadow-2xl z-10 group cursor-move">
+                <video ref={localVideoRef} autoPlay playsInline muted className={cn("w-full h-full object-cover", callState.isCameraOff ? "opacity-0" : "opacity-100")} />
+                {callState.isCameraOff && <div className="absolute inset-0 bg-black/60 flex items-center justify-center text-white/40"><VideoOff className="w-8 h-8" /></div>}
+              </div>
+            )}
+
+            <div className="flex items-center gap-8 mb-12">
+              {callState.status === 'ringing' ? (
+                <>
+                  <button onClick={rejectCall} className="w-20 h-20 rounded-full bg-destructive flex items-center justify-center shadow-[0_0_20px_rgba(var(--destructive),0.4)] hover:scale-110 transition-transform">
+                    <PhoneOff className="w-8 h-8 text-white rotate-[135deg]" />
+                  </button>
+                  <button onClick={acceptCall} className="w-20 h-20 rounded-full bg-green-500 flex items-center justify-center shadow-[0_0_20px_rgba(34,197,94,0.4)] hover:scale-110 transition-transform">
+                    <Phone className="w-8 h-8 text-white" />
+                  </button>
+                </>
+              ) : (
+                <div className="glass p-4 rounded-3xl flex items-center gap-6 border-white/10 shadow-2xl">
+                  <button onClick={toggleMute} className={cn("w-14 h-14 rounded-2xl flex items-center justify-center transition-all", callState.isMuted ? "bg-destructive/20 text-destructive" : "bg-white/5 text-white/60 hover:text-white")}>
+                    {callState.isMuted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
+                  </button>
+                  
+                  {callState.type === 'video' && (
+                    <button onClick={toggleCamera} className={cn("w-14 h-14 rounded-2xl flex items-center justify-center transition-all", callState.isCameraOff ? "bg-destructive/20 text-destructive" : "bg-white/5 text-white/60 hover:text-white")}>
+                      {callState.isCameraOff ? <VideoOff className="w-6 h-6" /> : <Video className="w-6 h-6" />}
+                    </button>
+                  )}
+
+                  <button onClick={endCall} className="w-20 h-20 rounded-2xl bg-destructive flex items-center justify-center shadow-lg hover:bg-destructive/80 transition-all">
+                    <PhoneOff className="w-8 h-8 text-white rotate-[135deg]" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </GlassCard>
+        </div>
+      )}
 
       {/* Cluster Creation Modal */}
       <Dialog open={isCreatingGroup} onOpenChange={setIsCreatingGroup}>
