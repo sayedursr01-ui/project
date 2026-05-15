@@ -1,4 +1,3 @@
-
 "use client"
 
 import { useEffect } from 'react';
@@ -18,13 +17,18 @@ export function usePresence() {
     const presenceRef = ref(db, `presence/${user.uid}`);
     const connectedRef = ref(db, '.info/connected');
 
-    const unsubscribe = onValue(connectedRef, (snap) => {
+    const unsubscribeConnected = onValue(connectedRef, (snap) => {
       if (snap.val() === true) {
         // We are connected (or reconnected)!
         // Set up onDisconnect behavior
-        onDisconnect(userStatusRef).set('offline');
-        onDisconnect(lastSeenRef).set(serverTimestamp());
-        onDisconnect(presenceRef).set({
+        const onDisconnectRef = onDisconnect(userStatusRef);
+        onDisconnectRef.set('offline');
+        
+        const onDisconnectLastSeen = onDisconnect(lastSeenRef);
+        onDisconnectLastSeen.set(serverTimestamp());
+        
+        const onDisconnectPresence = onDisconnect(presenceRef);
+        onDisconnectPresence.set({
           status: 'offline',
           lastSeen: serverTimestamp()
         });
@@ -38,8 +42,21 @@ export function usePresence() {
       }
     });
 
+    // Handle browser visibility to optimize resources
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        set(userStatusRef, 'online');
+      } else {
+        // Keep status as online but update presence data optionally
+        // set(userStatusRef, 'away'); // Can add away state if needed
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
-      unsubscribe();
+      unsubscribeConnected();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, [user, db]);
 }

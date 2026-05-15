@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import { GlassCard } from '@/components/chat/GlassCard'
 import { NeonButton } from '@/components/ui/neon-button'
 import { Input } from '@/components/ui/input'
@@ -50,7 +50,8 @@ import {
   Info, 
   CircleHelp, 
   Volume2, 
-  VolumeX 
+  VolumeX,
+  WifiOff
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -65,7 +66,6 @@ import { usePresence } from '@/hooks/use-presence'
 import { cn } from '@/lib/utils'
 import { format } from 'date-fns'
 import { useToast } from '@/hooks/use-toast'
-import EmojiPicker, { Theme } from 'emoji-picker-react'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -73,12 +73,12 @@ import {
   DropdownMenuTrigger,
   DropdownMenuSeparator
 } from "@/components/ui/dropdown-menu"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Progress } from "@/components/ui/progress"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
+import { Skeleton } from "@/components/ui/skeleton"
 
 // WebRTC Configuration
 const RTC_CONFIG = {
@@ -189,6 +189,13 @@ export default function Dashboard() {
   const [typingStatus, setTypingStatus] = useState<Record<string, any>>({})
   const [searchQuery, setSearchQuery] = useState('')
   const [msgSearchQuery, setMsgSearchQuery] = useState('')
+  const [isInitialLoading, setIsInitialLoading] = useState(true)
+  const [isOnline, setIsOnline] = useState(true)
+  
+  // Pagination State
+  const [messagesLimit, setMessagesLimit] = useState(30)
+  const [hasMoreMessages, setHasMoreMessages] = useState(true)
+  const [isLoadingMore, setIsLoadingMore] = useState(false)
   
   // Group Specific State
   const [myGroups, setMyGroups] = useState<any[]>([])
@@ -200,7 +207,6 @@ export default function Dashboard() {
   // Advanced Messaging
   const [replyingTo, setReplyingTo] = useState<any>(null)
   const [editingMessage, setEditingMessage] = useState<any>(null)
-  const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   
   // Media State
   const [isUploading, setIsUploading] = useState(false)
@@ -215,7 +221,6 @@ export default function Dashboard() {
 
   // Voice Recording
   const [isRecording, setIsRecording] = useState(false)
-  const [isRecordingPaused, setIsRecordingPaused] = useState(false)
   const [recordingDuration, setRecordingDuration] = useState(0)
   const [visualizerData, setVisualizerData] = useState<number[]>(new Array(30).fill(5))
   const mediaRecorderRef = useRef<MediaRecorder | null>(null)
@@ -252,10 +257,23 @@ export default function Dashboard() {
   const callIntervalRef = useRef<NodeJS.Timeout | null>(null)
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
+  const chatScrollContainerRef = useRef<HTMLDivElement>(null)
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   usePresence()
+
+  // Offline detection
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true)
+    const handleOffline = () => setIsOnline(false)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
 
   // Initialize Notification Permissions and Audio
   useEffect(() => {
@@ -281,8 +299,8 @@ export default function Dashboard() {
     if (user) {
       const userRef = ref(db, `users/${user.uid}`)
       const settingsRef = ref(db, `settings/${user.uid}`)
-      const unsubscribe = onValue(userRef, (snapshot) => setCurrentUserData(snapshot.val()))
-      const settingsUnsubscribe = onValue(settingsRef, (snapshot) => setUserSettings(snapshot.val()))
+      const unsubscribeUser = onValue(userRef, (snapshot) => setCurrentUserData(snapshot.val()))
+      const unsubscribeSettings = onValue(settingsRef, (snapshot) => setUserSettings(snapshot.val()))
       return () => {
         off(userRef)
         off(settingsRef)
@@ -299,7 +317,6 @@ export default function Dashboard() {
       const notification = snapshot.val()
       if (!notification || notification.readStatus === 'read') return
       
-      // Don't show if it's too old (from previous session)
       if (Date.now() - notification.timestamp > 10000) return
 
       const allowBrowser = userSettings?.notifications?.browser !== false
@@ -320,7 +337,6 @@ export default function Dashboard() {
         }
       }
 
-      // Mark as read after delay
       setTimeout(() => {
         update(ref(db, `notifications/${user.uid}/${snapshot.key}`), { readStatus: 'read' })
       }, 5000)
@@ -333,18 +349,24 @@ export default function Dashboard() {
   useEffect(() => {
     if (!user) return
     const usersRef = ref(db, 'users')
-    const unsubscribe = onValue(usersRef, (snapshot) => {
+    const metaRef = ref(db, `user_chats/${user.uid}`)
+    
+    const unsubscribeUsers = onValue(usersRef, (snapshot) => {
       const data = snapshot.val()
       if (data) {
-        // Filter out malformed users and the current user
         const validUsers = Object.values(data)
           .filter((u: any) => u && u.uid && u.uid !== user.uid)
         setAllUsers(validUsers)
       }
+      setIsInitialLoading(false)
     })
-    const metaRef = ref(db, `user_chats/${user.uid}`)
-    const metaUnsubscribe = onValue(metaRef, (snapshot) => setChatMetadata(snapshot.val() || {}))
-    return () => { off(usersRef); off(metaRef); }
+
+    const unsubscribeMeta = onValue(metaRef, (snapshot) => setChatMetadata(snapshot.val() || {}))
+    
+    return () => { 
+      off(usersRef)
+      off(metaRef)
+    }
   }, [user, db])
 
   // Groups Fetch
@@ -368,7 +390,9 @@ export default function Dashboard() {
   useEffect(() => {
     if (!user || !db) return
     const callRef = ref(db, `calls/${user.uid}`)
-    const unsubscribe = onValue(callRef, async (snapshot) => {
+    const candidatesRef = ref(db, `call_candidates/${user.uid}`)
+
+    const unsubscribeCall = onValue(callRef, async (snapshot) => {
       const data = snapshot.val()
       if (!data) {
         if (callState.status !== 'idle') cleanupCall()
@@ -376,7 +400,6 @@ export default function Dashboard() {
       }
 
       if (data.status === 'calling' && data.callerId !== user.uid) {
-        // Incoming Call
         const caller = allUsers.find(u => u.uid === data.callerId)
         setCallState(prev => ({
           ...prev,
@@ -385,44 +408,27 @@ export default function Dashboard() {
           targetId: data.callerId,
           targetData: caller || { username: data.callerName, profilePhoto: data.callerPhoto }
         }))
-        
-        // Play ringtone if sounds allowed
-        if (userSettings?.notifications?.sounds !== false) {
-          callAudioRef.current?.play().catch(() => {})
-        }
-        
-        // Push notification for call
-        if (notificationPermission === 'granted' && document.hidden && userSettings?.notifications?.browser !== false) {
-          new Notification(`Incoming Aether Call`, {
-            body: `${data.callerName} is requesting a ${data.type} uplink.`,
-            icon: '/favicon.ico'
-          })
-        }
+        if (userSettings?.notifications?.sounds !== false) callAudioRef.current?.play().catch(() => {})
       } else if (data.status === 'accepted' && data.callerId === user.uid) {
-        // Call Accepted by target
         if (data.answer && peerConnectionRef.current && peerConnectionRef.current.signalingState === 'have-local-offer') {
           try {
             await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(data.answer))
             setCallState(prev => ({ ...prev, status: 'connected' }))
             startCallTimer()
-          } catch (e) {
-            console.error("Error setting remote answer description", e)
-          }
+          } catch (e) { console.error(e) }
         }
       } else if (data.status === 'ended') {
         cleanupCall()
       }
     })
 
-    // Listen for ICE candidates
-    const candidatesRef = ref(db, `call_candidates/${user.uid}`)
-    const candidatesUnsubscribe = onValue(candidatesRef, (snapshot) => {
+    const unsubscribeCandidates = onValue(candidatesRef, (snapshot) => {
       const data = snapshot.val()
       if (data && peerConnectionRef.current && peerConnectionRef.current.remoteDescription) {
         Object.values(data).forEach(async (candidate: any) => {
           try {
             await peerConnectionRef.current?.addIceCandidate(new RTCIceCandidate(candidate))
-          } catch (e) { console.error("Error adding ice candidate", e) }
+          } catch (e) { console.error(e) }
         })
         remove(candidatesRef)
       }
@@ -432,7 +438,7 @@ export default function Dashboard() {
       off(callRef)
       off(candidatesRef)
     }
-  }, [user, db, allUsers, callState.status, notificationPermission, userSettings])
+  }, [user, db, allUsers, callState.status, userSettings])
 
   const startCallTimer = () => {
     callAudioRef.current?.pause()
@@ -442,30 +448,35 @@ export default function Dashboard() {
     }, 1000)
   }
 
-  const getChatId = (uid1: string, uid2: string) => [uid1, uid2].sort().join('_')
+  const getChatId = useCallback((uid1: string, uid2: string) => [uid1, uid2].sort().join('_'), [])
 
   const activeEntity = useMemo(() => {
     if (activeChatType === 'direct') return allUsers.find(u => u.uid === activeChatId)
     return myGroups.find(g => g.groupId === activeChatId)
   }, [allUsers, myGroups, activeChatId, activeChatType])
 
-  // Message Listener
+  // Message Listener with Pagination
   useEffect(() => {
     if (!user || !activeChatId) {
       setMessages([])
+      setHasMoreMessages(true)
+      setMessagesLimit(30)
       return
     }
 
     const chatId = activeChatType === 'direct' ? getChatId(user.uid, activeChatId) : activeChatId
     const messagesPath = activeChatType === 'direct' ? `messages/${chatId}` : `group_messages/${activeChatId}`
-    const messagesRef = query(ref(db, messagesPath), limitToLast(100))
+    const messagesRef = query(ref(db, messagesPath), limitToLast(messagesLimit))
     
     const userMetaPath = activeChatType === 'direct' ? `user_chats/${user.uid}/${activeChatId}` : `user_groups/${user.uid}/${activeChatId}`
     update(ref(db, userMetaPath), { unreadCount: 0 })
 
     const unsubscribe = onValue(messagesRef, (snapshot) => {
       const data = snapshot.val()
-      setMessages(data ? Object.values(data) : [])
+      const newMessages = data ? Object.values(data) : []
+      setMessages(newMessages)
+      setHasMoreMessages(newMessages.length >= messagesLimit)
+      setIsLoadingMore(false)
     })
 
     const typingPath = activeChatType === 'direct' ? `typing/${chatId}` : `group_typing/${activeChatId}`
@@ -484,11 +495,28 @@ export default function Dashboard() {
       off(messagesRef)
       off(typingRef)
     }
-  }, [user, activeChatId, activeChatType, db])
+  }, [user, activeChatId, activeChatType, db, messagesLimit, getChatId])
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+    if (!isLoadingMore) {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [messages, isLoadingMore])
+
+  const handleLoadMore = useCallback(() => {
+    if (!isLoadingMore && hasMoreMessages) {
+      setIsLoadingMore(true)
+      setMessagesLimit(prev => prev + 30)
+    }
+  }, [isLoadingMore, hasMoreMessages])
+
+  // Scroll detection for loading more
+  const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const target = e.currentTarget
+    if (target.scrollTop === 0 && hasMoreMessages && !isLoadingMore) {
+      handleLoadMore()
+    }
+  }
 
   const handleLogout = async () => {
     try {
@@ -641,9 +669,7 @@ export default function Dashboard() {
       localStreamRef.current = null
     }
     if (callIntervalRef.current) clearInterval(callIntervalRef.current)
-    
     remoteStreamRef.current = null
-    
     setCallState({
       status: 'idle',
       type: 'audio',
@@ -788,15 +814,25 @@ export default function Dashboard() {
       if (shouldCancel) audioChunksRef.current = []
       mediaRecorderRef.current.stop()
     }
-    setIsRecording(false); setIsRecordingPaused(false)
+    setIsRecording(false)
   }
 
   const sendMediaNode = async (file: Blob | File, type: 'image' | 'video' | 'audio' | 'file') => {
     if (!user || !activeChatId) return
     setIsUploading(true); setUploadProgress(20)
     try {
+      // Basic size validation
+      if (file.size > 10 * 1024 * 1024) {
+        toast({ variant: "destructive", title: "Transmission Overload", description: "Media exceeds 10MB uplink capacity." })
+        return
+      }
+
       const reader = new FileReader()
-      const mediaData = await new Promise<string>(r => { reader.onload = () => r(reader.result as string); reader.readAsDataURL(file) })
+      const mediaData = await new Promise<string>(r => { 
+        reader.onload = () => r(reader.result as string)
+        reader.readAsDataURL(file)
+      })
+      
       const messagesPath = activeChatType === 'direct' ? `messages/${getChatId(user.uid, activeChatId)}` : `group_messages/${activeChatId}`
       const newMessageRef = push(ref(db, messagesPath))
       const timestamp = serverTimestamp()
@@ -962,7 +998,7 @@ export default function Dashboard() {
   const renderMedia = (media: any) => {
     if (!media) return null
     switch (media.type) {
-      case 'image': return <div className="relative rounded-xl overflow-hidden cursor-pointer" onClick={() => setPreviewMedia(media)}><img src={media.data} className="max-w-full rounded-xl border border-white/10" alt="Transmission" /></div>
+      case 'image': return <div className="relative rounded-xl overflow-hidden cursor-pointer" onClick={() => setPreviewMedia(media)}><img src={media.data} className="max-w-full rounded-xl border border-white/10" alt="Transmission" loading="lazy" /></div>
       case 'video': return <div className="rounded-xl overflow-hidden border border-white/10 bg-black/20"><video src={media.data} controls className="max-w-full max-h-[300px]" /></div>
       case 'audio': return <FuturisticAudioPlayer src={media.data} name={media.name} />
       default: return <div className="flex items-center gap-4 p-4 bg-white/5 border border-white/10 rounded-xl"><FileText className="w-6 h-6 text-white/40" /><div><p className="text-sm font-bold text-white">{media.name}</p></div></div>
@@ -976,6 +1012,12 @@ export default function Dashboard() {
     <div className="h-screen bg-background flex p-2 md:p-4 gap-2 md:gap-4 overflow-hidden relative">
       <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-primary/5 rounded-full blur-[100px] pointer-events-none" />
       
+      {!isOnline && (
+        <div className="fixed top-0 left-0 right-0 z-[100] bg-destructive text-white py-1 text-center text-[10px] uppercase font-bold tracking-widest flex items-center justify-center gap-2">
+          <WifiOff className="w-3 h-3" /> Node Connection Severed - Offline
+        </div>
+      )}
+
       {/* Sidebar Nav */}
       <aside className="hidden sm:flex w-20 glass rounded-3xl flex-col items-center py-8 gap-10 z-20 border-white/5">
         <Link href="/dashboard" className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center neon-glow-purple border border-primary/50 cursor-pointer">
@@ -990,15 +1032,6 @@ export default function Dashboard() {
               <Settings className="w-6 h-6" />
             </Link>
           </div>
-          {notificationPermission !== 'granted' && (
-            <button 
-              onClick={() => Notification.requestPermission().then(setNotificationPermission)}
-              className="p-3 rounded-2xl bg-destructive/10 text-destructive animate-pulse"
-              title="Enable Signal Alerts"
-            >
-              <Bell className="w-6 h-6" />
-            </button>
-          )}
         </nav>
         <button onClick={handleLogout} className="p-3 rounded-2xl text-destructive/40 hover:text-destructive transition-all"><LogOut className="w-6 h-6" /></button>
       </aside>
@@ -1043,24 +1076,38 @@ export default function Dashboard() {
             </div>
 
             <TabsContent value="direct" className="flex-1 overflow-y-auto px-4 py-4 space-y-2 mt-0">
-              {sortedUsers.map(u => {
-                const meta = chatMetadata[u.uid] || {}
-                const isTyping = typingStatus[u.uid] === true
-                return (
-                  <div key={u.uid} onClick={() => { setActiveChatId(u.uid); setActiveChatType('direct'); if(isMobile) setShowChatList(false) }}
-                    className={cn("flex items-center gap-4 p-4 rounded-2xl cursor-pointer transition-all border border-transparent", activeChatId === u.uid ? "bg-primary/20 border-primary/20" : "hover:bg-white/5")}>
-                    <div className="relative">
-                      <Avatar className="w-12 h-12 border-2 border-white/5"><AvatarImage src={u.profilePhoto || `https://picsum.photos/seed/${u.uid}/200`} /></Avatar>
-                      <div className={cn("absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-card", u.onlineStatus === 'online' ? "bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]" : "bg-white/20")} />
+              {isInitialLoading ? (
+                [...Array(6)].map((_, i) => (
+                  <div key={i} className="flex items-center gap-4 p-4 rounded-2xl">
+                    <Skeleton className="w-12 h-12 rounded-full" />
+                    <div className="flex-1 space-y-2">
+                      <Skeleton className="h-4 w-24" />
+                      <Skeleton className="h-3 w-40" />
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center justify-between mb-1"><span className="font-bold text-white text-sm truncate">{u.username}</span><span className="text-[9px] text-white/30 uppercase">{meta.timestamp ? format(new Date(meta.timestamp), 'HH:mm') : ''}</span></div>
-                      <p className={cn("text-xs truncate", isTyping ? "text-primary italic" : "text-white/40")}>{isTyping ? "Transmitting..." : (meta.lastMessage || "No transmission")}</p>
-                    </div>
-                    {meta.unreadCount > 0 && <Badge className="bg-primary text-white text-[10px] h-5 min-w-[20px] flex items-center justify-center rounded-full animate-pulse-neon">{meta.unreadCount}</Badge>}
                   </div>
-                )
-              })}
+                ))
+              ) : sortedUsers.length > 0 ? (
+                sortedUsers.map(u => {
+                  const meta = chatMetadata[u.uid] || {}
+                  const isTyping = typingStatus[u.uid] === true
+                  return (
+                    <div key={u.uid} onClick={() => { setActiveChatId(u.uid); setActiveChatType('direct'); if(isMobile) setShowChatList(false) }}
+                      className={cn("flex items-center gap-4 p-4 rounded-2xl cursor-pointer transition-all border border-transparent", activeChatId === u.uid ? "bg-primary/20 border-primary/20" : "hover:bg-white/5")}>
+                      <div className="relative">
+                        <Avatar className="w-12 h-12 border-2 border-white/5"><AvatarImage src={u.profilePhoto || `https://picsum.photos/seed/${u.uid}/200`} /></Avatar>
+                        <div className={cn("absolute bottom-0 right-0 w-3 h-3 rounded-full border-2 border-card", u.onlineStatus === 'online' ? "bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.6)]" : "bg-white/20")} />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between mb-1"><span className="font-bold text-white text-sm truncate">{u.username}</span><span className="text-[9px] text-white/30 uppercase">{meta.timestamp ? format(new Date(meta.timestamp), 'HH:mm') : ''}</span></div>
+                        <p className={cn("text-xs truncate", isTyping ? "text-primary italic" : "text-white/40")}>{isTyping ? "Transmitting..." : (meta.lastMessage || "No transmission")}</p>
+                      </div>
+                      {meta.unreadCount > 0 && <Badge className="bg-primary text-white text-[10px] h-5 min-w-[20px] flex items-center justify-center rounded-full animate-pulse-neon">{meta.unreadCount}</Badge>}
+                    </div>
+                  )
+                })
+              ) : (
+                <div className="text-center py-20 text-white/20 text-xs">No active nodes found</div>
+              )}
             </TabsContent>
 
             <TabsContent value="group" className="flex-1 overflow-y-auto px-4 py-4 space-y-2 mt-0">
@@ -1112,7 +1159,17 @@ export default function Dashboard() {
                 </div>
               </div>
 
-              <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 bg-gradient-to-b from-transparent to-white/[0.02]">
+              <div 
+                ref={chatScrollContainerRef}
+                onScroll={handleScroll}
+                className="flex-1 overflow-y-auto p-4 md:p-8 space-y-6 bg-gradient-to-b from-transparent to-white/[0.02] scroll-smooth"
+              >
+                {isLoadingMore && (
+                  <div className="flex justify-center py-4">
+                    <Loader2 className="w-6 h-6 text-primary animate-spin" />
+                  </div>
+                )}
+                
                 {filteredMessages.map((msg, i) => {
                   const isMe = msg.senderId === user.uid
                   return (
@@ -1128,7 +1185,7 @@ export default function Dashboard() {
                               {msg.edited && <span className="text-[8px] opacity-30 italic">(edited)</span>}
                             </div>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent className="bg-[#0a0c10] border-white/10 text-white min-w-[140px]">
+                          <DropdownMenuContent className="bg-[#0a0c10] border-white/10 text-white min-w-[140px] z-[100]">
                             <DropdownMenuItem onClick={() => handleAction('reply', msg)} className="gap-2"><Reply className="w-3.5 h-3.5" /> Reply</DropdownMenuItem>
                             {isMe && !msg.media && <DropdownMenuItem onClick={() => handleAction('edit', msg)} className="gap-2"><Edit2 className="w-3.5 h-3.5" /> Edit</DropdownMenuItem>}
                             <DropdownMenuItem onClick={() => handleAction('copy', msg)} className="gap-2"><Copy className="w-3.5 h-3.5" /> Copy</DropdownMenuItem>
@@ -1250,9 +1307,25 @@ export default function Dashboard() {
         </div>
       )}
 
+      {/* Media Preview Modal */}
+      {previewMedia && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-300" onClick={() => setPreviewMedia(null)}>
+          <div className="relative max-w-5xl w-full h-full flex items-center justify-center" onClick={e => e.stopPropagation()}>
+            {previewMedia.type === 'image' ? (
+              <img src={previewMedia.data} className="max-w-full max-h-full object-contain rounded-xl shadow-2xl" alt="Preview" />
+            ) : (
+              <video src={previewMedia.data} controls autoPlay className="max-w-full max-h-full rounded-xl shadow-2xl" />
+            )}
+            <button onClick={() => setPreviewMedia(null)} className="absolute top-4 right-4 p-3 rounded-full bg-white/10 text-white hover:bg-white/20 transition-all">
+              <X className="w-6 h-6" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Cluster Creation Modal */}
       <Dialog open={isCreatingGroup} onOpenChange={setIsCreatingGroup}>
-        <DialogContent className="bg-[#0a0c10] border-white/10 text-white rounded-3xl p-8 max-w-md">
+        <DialogContent className="bg-[#0a0c10] border-white/10 text-white rounded-3xl p-8 max-w-md z-[120]">
           <DialogHeader><DialogTitle className="text-2xl font-headline font-bold mb-4">Initialize Cluster</DialogTitle></DialogHeader>
           <div className="space-y-6">
             <div className="space-y-2"><Label className="text-white/40 uppercase text-[10px] tracking-widest font-bold">Cluster ID</Label><Input value={newGroupData.name} onChange={e => setNewGroupData(p => ({...p, name: e.target.value}))} placeholder="Alpha_Force" className="bg-white/5 border-white/10" /></div>
@@ -1278,7 +1351,7 @@ export default function Dashboard() {
 
       {/* Cluster Info Modal */}
       <Dialog open={showGroupInfo} onOpenChange={setShowGroupInfo}>
-        <DialogContent className="bg-[#0a0c10] border-white/10 text-white rounded-3xl p-0 overflow-hidden max-w-lg">
+        <DialogContent className="bg-[#0a0c10] border-white/10 text-white rounded-3xl p-0 overflow-hidden max-w-lg z-[120]">
           {activeEntity && (
             <div className="flex flex-col h-[80vh]">
               <div className="relative h-48">
