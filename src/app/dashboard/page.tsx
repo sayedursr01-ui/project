@@ -1,4 +1,3 @@
-
 "use client"
 
 import { useState, useEffect, useRef, useMemo } from 'react'
@@ -59,6 +58,7 @@ import { useFirebase, useUser } from '@/firebase'
 import { signOut } from 'firebase/auth'
 import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast, remove, get, onChildAdded } from 'firebase/database'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import Image from 'next/image'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { usePresence } from '@/hooks/use-presence'
@@ -182,6 +182,7 @@ export default function Dashboard() {
   // Core Data
   const [message, setMessage] = useState('')
   const [currentUserData, setCurrentUserData] = useState<any>(null)
+  const [userSettings, setUserSettings] = useState<any>(null)
   const [allUsers, setAllUsers] = useState<any[]>([])
   const [chatMetadata, setChatMetadata] = useState<Record<string, any>>({})
   const [messages, setMessages] = useState<any[]>([])
@@ -279,8 +280,13 @@ export default function Dashboard() {
   useEffect(() => {
     if (user) {
       const userRef = ref(db, `users/${user.uid}`)
+      const settingsRef = ref(db, `settings/${user.uid}`)
       const unsubscribe = onValue(userRef, (snapshot) => setCurrentUserData(snapshot.val()))
-      return () => off(userRef)
+      const settingsUnsubscribe = onValue(settingsRef, (snapshot) => setUserSettings(snapshot.val()))
+      return () => {
+        off(userRef)
+        off(settingsRef)
+      }
     }
   }, [user, db])
 
@@ -296,17 +302,22 @@ export default function Dashboard() {
       // Don't show if it's too old (from previous session)
       if (Date.now() - notification.timestamp > 10000) return
 
-      if (notificationPermission === 'granted' && document.hidden) {
+      const allowBrowser = userSettings?.notifications?.browser !== false
+      const allowSounds = userSettings?.notifications?.sounds !== false
+
+      if (notificationPermission === 'granted' && document.hidden && allowBrowser) {
         new Notification(`Aether: ${notification.senderName || 'Transmission'}`, {
           body: notification.text,
           icon: '/favicon.ico'
         })
       }
 
-      if (notification.type === 'message') {
-        messageAudioRef.current?.play().catch(() => {})
-      } else {
-        notificationAudioRef.current?.play().catch(() => {})
+      if (allowSounds) {
+        if (notification.type === 'message') {
+          messageAudioRef.current?.play().catch(() => {})
+        } else {
+          notificationAudioRef.current?.play().catch(() => {})
+        }
       }
 
       // Mark as read after delay
@@ -316,7 +327,7 @@ export default function Dashboard() {
     })
 
     return () => off(notificationsRef)
-  }, [user, db, notificationPermission])
+  }, [user, db, notificationPermission, userSettings])
 
   // All Users & DM Meta Fetch
   useEffect(() => {
@@ -324,7 +335,12 @@ export default function Dashboard() {
     const usersRef = ref(db, 'users')
     const unsubscribe = onValue(usersRef, (snapshot) => {
       const data = snapshot.val()
-      if (data) setAllUsers(Object.values(data).filter((u: any) => u?.uid && u.uid !== user.uid))
+      if (data) {
+        // Filter out malformed users and the current user
+        const validUsers = Object.values(data)
+          .filter((u: any) => u && u.uid && u.uid !== user.uid)
+        setAllUsers(validUsers)
+      }
     })
     const metaRef = ref(db, `user_chats/${user.uid}`)
     const metaUnsubscribe = onValue(metaRef, (snapshot) => setChatMetadata(snapshot.val() || {}))
@@ -370,11 +386,13 @@ export default function Dashboard() {
           targetData: caller || { username: data.callerName, profilePhoto: data.callerPhoto }
         }))
         
-        // Play ringtone
-        callAudioRef.current?.play().catch(() => {})
+        // Play ringtone if sounds allowed
+        if (userSettings?.notifications?.sounds !== false) {
+          callAudioRef.current?.play().catch(() => {})
+        }
         
         // Push notification for call
-        if (notificationPermission === 'granted' && document.hidden) {
+        if (notificationPermission === 'granted' && document.hidden && userSettings?.notifications?.browser !== false) {
           new Notification(`Incoming Aether Call`, {
             body: `${data.callerName} is requesting a ${data.type} uplink.`,
             icon: '/favicon.ico'
@@ -414,7 +432,7 @@ export default function Dashboard() {
       off(callRef)
       off(candidatesRef)
     }
-  }, [user, db, allUsers, callState.status, notificationPermission])
+  }, [user, db, allUsers, callState.status, notificationPermission, userSettings])
 
   const startCallTimer = () => {
     callAudioRef.current?.pause()
@@ -960,14 +978,18 @@ export default function Dashboard() {
       
       {/* Sidebar Nav */}
       <aside className="hidden sm:flex w-20 glass rounded-3xl flex-col items-center py-8 gap-10 z-20 border-white/5">
-        <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center neon-glow-purple border border-primary/50 cursor-pointer">
+        <Link href="/dashboard" className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center neon-glow-purple border border-primary/50 cursor-pointer">
           <MessageSquare className="w-6 h-6 text-white" />
-        </div>
+        </Link>
         <nav className="flex flex-col items-center gap-6 flex-1">
           <button onClick={() => setIsCreatingGroup(true)} className="p-3 rounded-2xl bg-white/5 text-primary hover:bg-primary hover:text-white transition-all">
             <Plus className="w-6 h-6" />
           </button>
-          <div className="p-3 rounded-2xl bg-transparent text-white/40 cursor-pointer hover:bg-white/5 transition-all"><Users className="w-6 h-6" /></div>
+          <div className="p-3 rounded-2xl bg-transparent text-white/40 cursor-pointer hover:bg-white/5 transition-all">
+            <Link href="/settings">
+              <Settings className="w-6 h-6" />
+            </Link>
+          </div>
           {notificationPermission !== 'granted' && (
             <button 
               onClick={() => Notification.requestPermission().then(setNotificationPermission)}

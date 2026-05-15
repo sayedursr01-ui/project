@@ -1,6 +1,8 @@
 import type {Metadata} from 'next';
 import './globals.css';
 import { FirebaseClientProvider } from '@/firebase';
+import { ThemeWrapper } from '@/components/ThemeWrapper';
+import { Toaster } from '@/components/ui/toaster';
 
 export const metadata: Metadata = {
   title: 'AetherChat | Future of Communication',
@@ -21,7 +23,10 @@ export default function RootLayout({
       </head>
       <body className="font-body antialiased selection:bg-primary/30 selection:text-white">
         <FirebaseClientProvider>
-          {children}
+          <ThemeWrapper>
+            {children}
+            <Toaster />
+          </ThemeWrapper>
         </FirebaseClientProvider>
       </body>
     </html>
