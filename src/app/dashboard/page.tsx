@@ -1,4 +1,3 @@
-
 "use client"
 
 import { useState, useEffect, useRef, useMemo } from 'react'
@@ -32,7 +31,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useFirebase, useUser } from '@/firebase'
 import { signOut } from 'firebase/auth'
-import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast, onDisconnect } from 'firebase/database'
+import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast } from 'firebase/database'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -184,13 +183,9 @@ export default function Dashboard() {
     updates[`user_chats/${user.uid}/${activeChatId}/lastMessage`] = message
     updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
     
-    // For receiver, increment unread count if they are not active in this chat
-    // Note: A robust system would check the receiver's current activeChatId, but for MVP we just increment
     updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = message
     updates[`user_chats/${activeChatId}/${user.uid}/timestamp`] = timestamp
     
-    // Logic to increment unread count: we'll use a transaction or simple increment if possible
-    // For now, let's just get the current count and increment
     const receiverChatRef = ref(db, `user_chats/${activeChatId}/${user.uid}/unreadCount`)
     onValue(receiverChatRef, (snap) => {
       const currentCount = snap.val() || 0
@@ -200,7 +195,6 @@ export default function Dashboard() {
     update(ref(db), updates)
     
     setMessage('')
-    // Stop typing indicator
     handleTyping(false)
   }
 
@@ -218,14 +212,16 @@ export default function Dashboard() {
   }
 
   const sortedUsers = useMemo(() => {
+    const queryLower = searchQuery.toLowerCase();
     return [...allUsers].sort((a, b) => {
       const timeA = chatMetadata[a.uid]?.timestamp || 0
       const timeB = chatMetadata[b.uid]?.timestamp || 0
       return (timeB as number) - (timeA as number)
-    }).filter(u => 
-      u.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-      u.username.toLowerCase().includes(searchQuery.toLowerCase())
-    )
+    }).filter(u => {
+      const name = (u.name || "").toLowerCase();
+      const username = (u.username || "").toLowerCase();
+      return name.includes(queryLower) || username.includes(queryLower);
+    })
   }, [allUsers, chatMetadata, searchQuery])
 
   if (loading) {
@@ -324,7 +320,7 @@ export default function Dashboard() {
                   <div className="relative flex-shrink-0">
                     <Avatar className="w-10 h-10 md:w-12 md:h-12 border-2 border-white/5 group-hover:border-primary/50 transition-colors">
                       <AvatarImage src={u.profilePhoto || `https://picsum.photos/seed/${u.uid}/200`} />
-                      <AvatarFallback>{u.name[0]}</AvatarFallback>
+                      <AvatarFallback>{u.name?.[0] || 'U'}</AvatarFallback>
                     </Avatar>
                     <div className={cn(
                       "absolute bottom-0 right-0 w-2.5 h-2.5 md:w-3 md:h-3 rounded-full border-2 border-card",
@@ -333,7 +329,7 @@ export default function Dashboard() {
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between mb-0.5 md:mb-1">
-                      <span className="font-headline font-bold text-white text-sm truncate">{u.username}</span>
+                      <span className="font-headline font-bold text-white text-sm truncate">{u.username || 'Unknown'}</span>
                       <span className="text-[9px] text-white/30 uppercase tracking-tighter">
                         {meta.timestamp ? format(new Date(meta.timestamp), 'HH:mm') : ''}
                       </span>
@@ -398,7 +394,7 @@ export default function Dashboard() {
                   <div className="relative">
                     <Avatar className="w-10 h-10 md:w-12 md:h-12 border-2 border-primary/20">
                       <AvatarImage src={activeUser.profilePhoto || `https://picsum.photos/seed/${activeUser.uid}/200`} />
-                      <AvatarFallback>{activeUser.name[0]}</AvatarFallback>
+                      <AvatarFallback>{activeUser.name?.[0] || 'U'}</AvatarFallback>
                     </Avatar>
                     {activeUser.onlineStatus === 'online' && (
                       <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-500 rounded-full border-2 border-[#050608] shadow-[0_0_10px_rgba(34,197,94,0.8)]" />
@@ -406,7 +402,7 @@ export default function Dashboard() {
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <h3 className="text-base md:text-lg font-headline font-bold text-white leading-none truncate">{activeUser.username}</h3>
+                      <h3 className="text-base md:text-lg font-headline font-bold text-white leading-none truncate">{activeUser.username || 'Unknown'}</h3>
                       <Badge variant="outline" className="hidden sm:flex text-[9px] uppercase tracking-[0.2em] h-5 border-white/10 text-white/40">
                         {activeUser.onlineStatus === 'online' ? 'Live' : 'Secure'}
                       </Badge>
@@ -539,7 +535,7 @@ export default function Dashboard() {
                 </div>
               </div>
               <div className="px-6 py-6 border-b border-white/5">
-                <h3 className="text-2xl font-headline font-bold text-white mb-1">{activeUser.name}</h3>
+                <h3 className="text-2xl font-headline font-bold text-white mb-1">{activeUser.name || 'Anonymous Node'}</h3>
                 <p className="text-xs text-white/40 mb-4 italic">"Walking through digital shadows."</p>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="glass bg-white/[0.02] p-3 rounded-xl border-white/5">
