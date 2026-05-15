@@ -1,0 +1,29 @@
+
+{
+  "placeholderImages": [
+    {
+      "id": "avatar-1",
+      "description": "Cyberpunk female avatar with neon lights",
+      "imageUrl": "https://picsum.photos/seed/cyber1/200/200",
+      "imageHint": "cyberpunk person"
+    },
+    {
+      "id": "avatar-2",
+      "description": "Futuristic male avatar with glowing headset",
+      "imageUrl": "https://picsum.photos/seed/cyber2/200/200",
+      "imageHint": "futuristic person"
+    },
+    {
+      "id": "avatar-3",
+      "description": "Techno-organic entity avatar",
+      "imageUrl": "https://picsum.photos/seed/cyber3/200/200",
+      "imageHint": "sci-fi character"
+    },
+    {
+      "id": "avatar-4",
+      "description": "Neon glitch aesthetic portrait",
+      "imageUrl": "https://picsum.photos/seed/cyber4/200/200",
+      "imageHint": "neon portrait"
+    }
+  ]
+}
