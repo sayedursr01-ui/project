@@ -57,7 +57,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useFirebase, useUser } from '@/firebase'
 import { signOut } from 'firebase/auth'
-import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast, remove, get } from 'firebase/database'
+import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast, remove, get, onChildAdded } from 'firebase/database'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { useIsMobile } from '@/hooks/use-mobile'
@@ -86,6 +86,13 @@ const RTC_CONFIG = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
   ],
+}
+
+// Sound Assets
+const SOUNDS = {
+  message: 'https://assets.mixkit.co/active_storage/sfx/2354/2354-preview.mp3',
+  call: 'https://assets.mixkit.co/active_storage/sfx/1359/1359-preview.mp3',
+  notification: 'https://assets.mixkit.co/active_storage/sfx/2358/2358-preview.mp3'
 }
 
 // Custom Audio Player Component
@@ -199,6 +206,12 @@ export default function Dashboard() {
   const [uploadProgress, setUploadProgress] = useState(0)
   const [previewMedia, setPreviewMedia] = useState<any>(null)
 
+  // Notification State
+  const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>('default')
+  const messageAudioRef = useRef<HTMLAudioElement | null>(null)
+  const callAudioRef = useRef<HTMLAudioElement | null>(null)
+  const notificationAudioRef = useRef<HTMLAudioElement | null>(null)
+
   // Voice Recording
   const [isRecording, setIsRecording] = useState(false)
   const [isRecordingPaused, setIsRecordingPaused] = useState(false)
@@ -243,6 +256,21 @@ export default function Dashboard() {
 
   usePresence()
 
+  // Initialize Notification Permissions and Audio
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      setNotificationPermission(Notification.permission)
+      if (Notification.permission === 'default') {
+        Notification.requestPermission().then(setNotificationPermission)
+      }
+
+      messageAudioRef.current = new Audio(SOUNDS.message)
+      callAudioRef.current = new Audio(SOUNDS.call)
+      callAudioRef.current.loop = true
+      notificationAudioRef.current = new Audio(SOUNDS.notification)
+    }
+  }, [])
+
   useEffect(() => {
     if (!loading && !user) router.push('/auth')
   }, [user, loading, router])
@@ -255,6 +283,40 @@ export default function Dashboard() {
       return () => off(userRef)
     }
   }, [user, db])
+
+  // Notification Listener
+  useEffect(() => {
+    if (!user || !db) return
+
+    const notificationsRef = query(ref(db, `notifications/${user.uid}`), limitToLast(1))
+    const unsubscribe = onChildAdded(notificationsRef, (snapshot) => {
+      const notification = snapshot.val()
+      if (!notification || notification.readStatus === 'read') return
+      
+      // Don't show if it's too old (from previous session)
+      if (Date.now() - notification.timestamp > 10000) return
+
+      if (notificationPermission === 'granted' && document.hidden) {
+        new Notification(`Aether: ${notification.senderName || 'Transmission'}`, {
+          body: notification.text,
+          icon: '/favicon.ico'
+        })
+      }
+
+      if (notification.type === 'message') {
+        messageAudioRef.current?.play().catch(() => {})
+      } else {
+        notificationAudioRef.current?.play().catch(() => {})
+      }
+
+      // Mark as read after delay
+      setTimeout(() => {
+        update(ref(db, `notifications/${user.uid}/${snapshot.key}`), { readStatus: 'read' })
+      }, 5000)
+    })
+
+    return () => off(notificationsRef)
+  }, [user, db, notificationPermission])
 
   // All Users & DM Meta Fetch
   useEffect(() => {
@@ -307,6 +369,17 @@ export default function Dashboard() {
           targetId: data.callerId,
           targetData: caller || { username: data.callerName, profilePhoto: data.callerPhoto }
         }))
+        
+        // Play ringtone
+        callAudioRef.current?.play().catch(() => {})
+        
+        // Push notification for call
+        if (notificationPermission === 'granted' && document.hidden) {
+          new Notification(`Incoming Aether Call`, {
+            body: `${data.callerName} is requesting a ${data.type} uplink.`,
+            icon: '/favicon.ico'
+          })
+        }
       } else if (data.status === 'accepted' && data.callerId === user.uid) {
         // Call Accepted by target
         if (data.answer && peerConnectionRef.current) {
@@ -337,9 +410,10 @@ export default function Dashboard() {
       off(callRef)
       off(candidatesRef)
     }
-  }, [user, db, allUsers, callState.status])
+  }, [user, db, allUsers, callState.status, notificationPermission])
 
   const startCallTimer = () => {
+    callAudioRef.current?.pause()
     if (callIntervalRef.current) clearInterval(callIntervalRef.current)
     callIntervalRef.current = setInterval(() => {
       setCallState(prev => ({ ...prev, duration: prev.duration + 1 }))
@@ -462,6 +536,7 @@ export default function Dashboard() {
 
   const acceptCall = async () => {
     if (!user || !callState.targetId || !db) return
+    callAudioRef.current?.pause()
     
     try {
       const callSnap = await get(ref(db, `calls/${user.uid}`))
@@ -514,6 +589,7 @@ export default function Dashboard() {
 
   const rejectCall = async () => {
     if (!user || !callState.targetId) return
+    callAudioRef.current?.pause()
     const callSnap = await get(ref(db, `calls/${user.uid}`))
     const data = callSnap.val()
     if (data) {
@@ -526,12 +602,14 @@ export default function Dashboard() {
 
   const endCall = async () => {
     if (!user || !callState.targetId) return
+    callAudioRef.current?.pause()
     await remove(ref(db, `calls/${user.uid}`))
     await remove(ref(db, `calls/${callState.targetId}`))
     cleanupCall()
   }
 
   const cleanupCall = () => {
+    callAudioRef.current?.pause()
     if (peerConnectionRef.current) peerConnectionRef.current.close()
     if (localStreamRef.current) localStreamRef.current.getTracks().forEach(t => t.stop())
     if (callIntervalRef.current) clearInterval(callIntervalRef.current)
@@ -702,6 +780,19 @@ export default function Dashboard() {
         media: { type, data: mediaData, name: (file as File).name || `transmission_${Date.now()}`, size: file.size }
       }
       await set(newMessageRef, msgData)
+      
+      // Trigger notification logic
+      if (activeChatType === 'direct') {
+        push(ref(db, `notifications/${activeChatId}`), {
+          type: 'message',
+          senderId: user.uid,
+          senderName: currentUserData?.username,
+          text: `[${type.toUpperCase()}] Received`,
+          timestamp: Date.now(),
+          readStatus: 'unread'
+        })
+      }
+
       const updates: Record<string, any> = {}
       const lastMsg = `[${type.toUpperCase()}]`
       if (activeChatType === 'direct') {
@@ -716,6 +807,15 @@ export default function Dashboard() {
           if (uid !== user.uid) {
             const currentUnread = (groupMetadata[activeChatId]?.unreadCount || 0)
             updates[`user_groups/${uid}/${activeChatId}/unreadCount`] = currentUnread + 1
+            
+            push(ref(db, `notifications/${uid}`), {
+              type: 'message',
+              senderId: user.uid,
+              senderName: activeEntity.name,
+              text: `${currentUserData?.username}: [${type.toUpperCase()}]`,
+              timestamp: Date.now(),
+              readStatus: 'unread'
+            })
           }
         })
       }
@@ -747,6 +847,19 @@ export default function Dashboard() {
     }
 
     set(newMessageRef, msgData)
+
+    // Trigger notification logic
+    if (activeChatType === 'direct') {
+      push(ref(db, `notifications/${activeChatId}`), {
+        type: 'message',
+        senderId: user.uid,
+        senderName: currentUserData?.username,
+        text: message,
+        timestamp: Date.now(),
+        readStatus: 'unread'
+      })
+    }
+
     const updates: Record<string, any> = {}
     if (activeChatType === 'direct') {
       updates[`user_chats/${user.uid}/${activeChatId}/lastMessage`] = message
@@ -761,6 +874,15 @@ export default function Dashboard() {
              const count = s.val() || 0
              update(ref(db, `user_groups/${uid}/${activeChatId}`), { unreadCount: count + 1 })
            })
+
+           push(ref(db, `notifications/${uid}`), {
+              type: 'message',
+              senderId: user.uid,
+              senderName: activeEntity.name,
+              text: `${currentUserData?.username}: ${message}`,
+              timestamp: Date.now(),
+              readStatus: 'unread'
+            })
         }
       })
     }
@@ -838,6 +960,15 @@ export default function Dashboard() {
             <Plus className="w-6 h-6" />
           </button>
           <div className="p-3 rounded-2xl bg-transparent text-white/40 cursor-pointer hover:bg-white/5 transition-all"><Users className="w-6 h-6" /></div>
+          {notificationPermission !== 'granted' && (
+            <button 
+              onClick={() => Notification.requestPermission().then(setNotificationPermission)}
+              className="p-3 rounded-2xl bg-destructive/10 text-destructive animate-pulse"
+              title="Enable Signal Alerts"
+            >
+              <Bell className="w-6 h-6" />
+            </button>
+          )}
         </nav>
         <button onClick={handleLogout} className="p-3 rounded-2xl text-destructive/40 hover:text-destructive transition-all"><LogOut className="w-6 h-6" /></button>
       </aside>
@@ -876,7 +1007,7 @@ export default function Dashboard() {
                       <div className="flex items-center justify-between mb-1"><span className="font-bold text-white text-sm truncate">{u.username}</span><span className="text-[9px] text-white/30 uppercase">{meta.timestamp ? format(new Date(meta.timestamp), 'HH:mm') : ''}</span></div>
                       <p className={cn("text-xs truncate", isTyping ? "text-primary italic" : "text-white/40")}>{isTyping ? "Transmitting..." : (meta.lastMessage || "No transmission")}</p>
                     </div>
-                    {meta.unreadCount > 0 && <Badge className="bg-primary text-white text-[10px] h-5 min-w-[20px] flex items-center justify-center rounded-full animate-pulse">{meta.unreadCount}</Badge>}
+                    {meta.unreadCount > 0 && <Badge className="bg-primary text-white text-[10px] h-5 min-w-[20px] flex items-center justify-center rounded-full animate-pulse-neon">{meta.unreadCount}</Badge>}
                   </div>
                 )
               })}
@@ -894,7 +1025,7 @@ export default function Dashboard() {
                       <div className="flex items-center justify-between mb-1"><span className="font-bold text-white text-sm truncate">{g.name}</span><span className="text-[9px] text-white/30 uppercase">{meta.timestamp ? format(new Date(meta.timestamp), 'HH:mm') : ''}</span></div>
                       <p className={cn("text-xs truncate", typing ? "text-primary italic" : "text-white/40")}>{typing ? "Cluster transmitting..." : (meta.lastMessage || "Encrypted cluster")}</p>
                     </div>
-                    {meta.unreadCount > 0 && <Badge className="bg-primary text-white text-[10px] h-5 min-w-[20px] flex items-center justify-center rounded-full animate-pulse">{meta.unreadCount}</Badge>}
+                    {meta.unreadCount > 0 && <Badge className="bg-primary text-white text-[10px] h-5 min-w-[20px] flex items-center justify-center rounded-full animate-pulse-neon">{meta.unreadCount}</Badge>}
                   </div>
                 )
               })}
