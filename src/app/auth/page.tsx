@@ -9,7 +9,7 @@ import { Label } from '@/components/ui/label'
 import { MessageSquare, Mail, Lock, User, Github, Chrome, ArrowLeft, Loader2 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useAuth, useDatabase, useUser } from '@/firebase'
+import { useAuth, useDatabase, useUser, useFirebase } from '@/firebase'
 import { 
   createUserWithEmailAndPassword, 
   signInWithEmailAndPassword,
@@ -34,7 +34,7 @@ export default function AuthPage() {
   })
   
   const router = useRouter()
-  const { auth, db } = useAuth()
+  const { auth, db } = useFirebase()
   const { user, loading: authLoading } = useUser()
   const { toast } = useToast()
 

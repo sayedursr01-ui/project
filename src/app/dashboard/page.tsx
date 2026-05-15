@@ -27,7 +27,7 @@ import {
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
-import { useAuth, useUser, useDatabase } from '@/firebase'
+import { useAuth, useUser, useDatabase, useFirebase } from '@/firebase'
 import { signOut } from 'firebase/auth'
 import { ref, onValue, off } from 'firebase/database'
 import { useRouter } from 'next/navigation'
@@ -46,7 +46,7 @@ export default function Dashboard() {
   const [message, setMessage] = useState('')
   const [userData, setUserData] = useState<any>(null)
   
-  const { auth, db } = useAuth()
+  const { auth, db } = useFirebase()
   const { user, loading } = useUser()
   const router = useRouter()
 
