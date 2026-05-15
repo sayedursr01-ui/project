@@ -25,24 +25,42 @@ import {
   Loader2,
   ArrowLeft,
   Check,
-  CheckCheck
+  CheckCheck,
+  Reply,
+  Edit2,
+  Trash2,
+  Copy,
+  Pin,
+  Star,
+  X,
+  Clock
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useFirebase, useUser } from '@/firebase'
 import { signOut } from 'firebase/auth'
-import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast } from 'firebase/database'
+import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast, remove } from 'firebase/database'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { usePresence } from '@/hooks/use-presence'
 import { cn } from '@/lib/utils'
 import { format } from 'date-fns'
+import { useToast } from '@/hooks/use-toast'
+import EmojiPicker, { Theme } from 'emoji-picker-react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 
 export default function Dashboard() {
   const isMobile = useIsMobile()
   const { auth, db } = useFirebase()
   const { user, loading } = useUser()
+  const { toast } = useToast()
   const router = useRouter()
   
   const [activeChatId, setActiveChatId] = useState<string | null>(null)
@@ -54,6 +72,12 @@ export default function Dashboard() {
   const [messages, setMessages] = useState<any[]>([])
   const [typingStatus, setTypingStatus] = useState<Record<string, boolean>>({})
   const [searchQuery, setSearchQuery] = useState('')
+  const [msgSearchQuery, setMsgSearchQuery] = useState('')
+  
+  // Advanced Features State
+  const [replyingTo, setReplyingTo] = useState<any>(null)
+  const [editingMessage, setEditingMessage] = useState<any>(null)
+  const [showEmojiPicker, setShowEmojiPicker] = useState(false)
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
@@ -117,9 +141,8 @@ export default function Dashboard() {
     }
 
     const chatId = getChatId(user.uid, activeChatId)
-    const messagesRef = query(ref(db, `messages/${chatId}`), limitToLast(50))
+    const messagesRef = query(ref(db, `messages/${chatId}`), limitToLast(100))
     
-    // Clear unread count for this chat
     update(ref(db, `user_chats/${user.uid}/${activeChatId}`), { unreadCount: 0 })
 
     const unsubscribe = onValue(messagesRef, (snapshot) => {
@@ -131,7 +154,6 @@ export default function Dashboard() {
       }
     })
 
-    // Listen to typing status of the other user
     const otherTypingRef = ref(db, `typing/${chatId}/${activeChatId}`)
     const typingUnsubscribe = onValue(otherTypingRef, (snapshot) => {
       setTypingStatus(prev => ({ ...prev, [activeChatId]: !!snapshot.val() }))
@@ -143,7 +165,6 @@ export default function Dashboard() {
     }
   }, [user, activeChatId, db])
 
-  // Auto-scroll to bottom
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
@@ -162,27 +183,45 @@ export default function Dashboard() {
     if (!message.trim() || !user || !activeChatId) return
 
     const chatId = getChatId(user.uid, activeChatId)
+    
+    if (editingMessage) {
+      // Handle Edit
+      const updates: Record<string, any> = {}
+      updates[`messages/${chatId}/${editingMessage.messageId}/text`] = message
+      updates[`messages/${chatId}/${editingMessage.messageId}/edited`] = true
+      update(ref(db), updates)
+      setEditingMessage(null)
+      setMessage('')
+      return
+    }
+
+    // Handle New Message / Reply
     const newMessageRef = push(ref(db, `messages/${chatId}`))
     const timestamp = serverTimestamp()
 
-    const msgData = {
+    const msgData: any = {
       messageId: newMessageRef.key,
       senderId: user.uid,
       receiverId: activeChatId,
       text: message,
       timestamp: timestamp,
       seen: false,
-      delivered: true
+      delivered: true,
+      edited: false,
+      deleted: false
     }
 
-    // Push message
+    if (replyingTo) {
+      msgData.replyToId = replyingTo.messageId
+      msgData.replyToText = replyingTo.text
+      msgData.replyToSender = replyingTo.senderId === user.uid ? 'You' : (activeUser?.username || 'Node')
+    }
+
     set(newMessageRef, msgData)
 
-    // Update metadata for both users
     const updates: Record<string, any> = {}
     updates[`user_chats/${user.uid}/${activeChatId}/lastMessage`] = message
     updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
-    
     updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = message
     updates[`user_chats/${activeChatId}/${user.uid}/timestamp`] = timestamp
     
@@ -195,6 +234,7 @@ export default function Dashboard() {
     update(ref(db), updates)
     
     setMessage('')
+    setReplyingTo(null)
     handleTyping(false)
   }
 
@@ -211,10 +251,53 @@ export default function Dashboard() {
     }
   }
 
+  const handleAction = (type: string, msg: any) => {
+    const chatId = getChatId(user.uid, activeChatId!)
+    switch(type) {
+      case 'reply':
+        setReplyingTo(msg)
+        setEditingMessage(null)
+        break
+      case 'edit':
+        if (msg.senderId === user.uid) {
+          setEditingMessage(msg)
+          setMessage(msg.text)
+          setReplyingTo(null)
+        }
+        break
+      case 'copy':
+        navigator.clipboard.writeText(msg.text)
+        toast({ title: "Transmission Copied", description: "Message link copied to clipboard." })
+        break
+      case 'delete_everyone':
+        update(ref(db, `messages/${chatId}/${msg.messageId}`), { 
+          text: "Transmission Redacted", 
+          deleted: true 
+        })
+        break
+      case 'delete_me':
+        // Realtime DB doesn't easily support "delete for me" without complex structures
+        // For MVP, we'll just redacted it for everyone or notify the user
+        toast({ title: "Protocol Limitation", description: "Localized redaction pending node update." })
+        break
+      case 'pin':
+        update(ref(db, `messages/${chatId}/${msg.messageId}`), { isPinned: !msg.isPinned })
+        break
+      case 'star':
+        update(ref(db, `messages/${chatId}/${msg.messageId}`), { isStarred: !msg.isStarred })
+        break
+    }
+  }
+
+  const onEmojiClick = (emojiData: any) => {
+    setMessage(prev => prev + emojiData.emoji)
+    setShowEmojiPicker(false)
+  }
+
   const sortedUsers = useMemo(() => {
     const queryLower = searchQuery.toLowerCase();
     return [...allUsers]
-      .filter(u => u && u.uid) // Guarantee UID existence
+      .filter(u => u && u.uid)
       .sort((a, b) => {
         const timeA = chatMetadata[a.uid]?.timestamp || 0
         const timeB = chatMetadata[b.uid]?.timestamp || 0
@@ -226,6 +309,11 @@ export default function Dashboard() {
         return name.includes(queryLower) || username.includes(queryLower);
       })
   }, [allUsers, chatMetadata, searchQuery])
+
+  const filteredMessages = useMemo(() => {
+    if (!msgSearchQuery.trim()) return messages
+    return messages.filter(m => m.text.toLowerCase().includes(msgSearchQuery.toLowerCase()))
+  }, [messages, msgSearchQuery])
 
   if (loading) {
     return (
@@ -244,7 +332,7 @@ export default function Dashboard() {
       <div className="absolute top-0 right-0 w-[200px] md:w-[400px] h-[200px] md:h-[400px] bg-primary/5 rounded-full blur-[60px] md:blur-[100px] pointer-events-none" />
       <div className="absolute bottom-0 left-0 w-[200px] md:w-[400px] h-[200px] md:h-[400px] bg-accent/5 rounded-full blur-[60px] md:blur-[100px] pointer-events-none" />
 
-      {/* Main Sidebar - Icon Nav */}
+      {/* Main Sidebar */}
       <aside className="hidden sm:flex w-20 glass rounded-3xl flex-col items-center py-8 gap-10 relative z-20 border-white/5">
         <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center neon-glow-purple border border-primary/50 group cursor-pointer transition-transform hover:scale-110">
           <MessageSquare className="w-6 h-6 text-white" />
@@ -319,11 +407,10 @@ export default function Dashboard() {
                     isSelected ? "bg-primary/20 border border-primary/20" : "hover:bg-white/5 border border-transparent"
                   )}
                 >
-                  {isSelected && !isMobile && <div className="absolute left-0 top-0 w-1 h-full bg-primary" />}
                   <div className="relative flex-shrink-0">
                     <Avatar className="w-10 h-10 md:w-12 md:h-12 border-2 border-white/5 group-hover:border-primary/50 transition-colors">
                       <AvatarImage src={u.profilePhoto || `https://picsum.photos/seed/${u.uid}/200`} />
-                      <AvatarFallback>{u.name?.[0] || 'U'}</AvatarFallback>
+                      <AvatarFallback>{(u.name || "U")[0]}</AvatarFallback>
                     </Avatar>
                     <div className={cn(
                       "absolute bottom-0 right-0 w-2.5 h-2.5 md:w-3 md:h-3 rounded-full border-2 border-card",
@@ -359,7 +446,7 @@ export default function Dashboard() {
                 <div className="relative flex-shrink-0">
                   <Avatar className="w-8 h-8 md:w-10 md:h-10 border border-white/10 group-hover:border-primary/50 transition-all">
                     <AvatarImage src={currentUserData?.profilePhoto || `https://picsum.photos/seed/${user.uid}/200`} />
-                    <AvatarFallback>{currentUserData?.name?.[0] || 'U'}</AvatarFallback>
+                    <AvatarFallback>{(currentUserData?.name || "U")[0]}</AvatarFallback>
                   </Avatar>
                   {isUserOnline && (
                     <div className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 bg-green-500 rounded-full border-2 border-[#050608] animate-status-pulse shadow-[0_0_10px_rgba(34,197,94,1)]" />
@@ -397,7 +484,7 @@ export default function Dashboard() {
                   <div className="relative">
                     <Avatar className="w-10 h-10 md:w-12 md:h-12 border-2 border-primary/20">
                       <AvatarImage src={activeUser.profilePhoto || `https://picsum.photos/seed/${activeUser.uid}/200`} />
-                      <AvatarFallback>{activeUser.name?.[0] || 'U'}</AvatarFallback>
+                      <AvatarFallback>{(activeUser.name || "U")[0]}</AvatarFallback>
                     </Avatar>
                     {activeUser.onlineStatus === 'online' && (
                       <div className="absolute -bottom-0.5 -right-0.5 w-3 h-3 bg-green-500 rounded-full border-2 border-[#050608] shadow-[0_0_10px_rgba(34,197,94,0.8)]" />
@@ -410,56 +497,84 @@ export default function Dashboard() {
                         {activeUser.onlineStatus === 'online' ? 'Live' : 'Secure'}
                       </Badge>
                     </div>
-                    <p className="text-[10px] md:text-xs text-white/40 mt-1 flex items-center gap-1.5">
-                      {typingStatus[activeUser.uid] ? (
-                        <span className="text-primary animate-pulse font-bold">Uploading transmission...</span>
-                      ) : (
-                        <>
-                          <span className={cn("w-1.5 h-1.5 rounded-full", activeUser.onlineStatus === 'online' ? 'bg-green-500' : 'bg-white/20')} />
-                          {activeUser.onlineStatus === 'online' ? 'Uplink Established' : `Last seen ${activeUser.lastSeen ? format(new Date(activeUser.lastSeen), 'HH:mm') : 'recently'}`}
-                        </>
-                      )}
-                    </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-1 md:gap-2">
-                  <button className="p-2 md:p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 transition-all border border-white/5">
-                    <Phone className="w-4 h-4 md:w-5 md:h-5" />
-                  </button>
-                  <button className="p-2 md:p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 transition-all border border-white/5">
-                    <Video className="w-4 h-4 md:w-5 md:h-5" />
-                  </button>
-                  <button className="hidden sm:flex p-2.5 rounded-xl bg-primary/20 hover:bg-primary/30 text-primary transition-all border border-primary/20">
-                    <Users className="w-5 h-5" />
-                  </button>
+                <div className="flex items-center gap-1 md:gap-4">
+                  <div className="hidden lg:flex relative">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-white/20" />
+                    <Input 
+                      value={msgSearchQuery}
+                      onChange={(e) => setMsgSearchQuery(e.target.value)}
+                      placeholder="Search Chat..."
+                      className="h-9 bg-white/5 border-white/5 pl-9 w-40 text-xs text-white focus:w-60 transition-all"
+                    />
+                  </div>
+                  <div className="flex items-center gap-1 md:gap-2">
+                    <button className="p-2 md:p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 transition-all border border-white/5">
+                      <Phone className="w-4 h-4 md:w-5 md:h-5" />
+                    </button>
+                    <button className="p-2 md:p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 transition-all border border-white/5">
+                      <Video className="w-4 h-4 md:w-5 md:h-5" />
+                    </button>
+                  </div>
                 </div>
               </div>
 
               {/* Messages Area */}
               <div className="flex-1 overflow-y-auto p-4 md:p-8 space-y-4 md:space-y-6 bg-gradient-to-b from-transparent to-white/[0.02]">
-                <div className="flex justify-center mb-8">
-                  <span className="text-[9px] md:text-[10px] uppercase tracking-[0.2em] md:tracking-[0.3em] font-bold text-white/20 bg-white/5 px-3 md:px-4 py-1.5 rounded-full border border-white/5">Protocol Synchronized</span>
-                </div>
-
-                {messages.map((msg, i) => {
+                {filteredMessages.map((msg, i) => {
                   const isMe = msg.senderId === user.uid
                   return (
                     <div key={msg.messageId || `msg-${i}`} className={cn("flex gap-3 md:gap-4 max-w-[85%] sm:max-w-[70%]", isMe ? "flex-row-reverse ml-auto" : "")}>
-                      {!isMe && (
-                        <Avatar className="hidden sm:block w-8 h-8 border border-white/5 mt-auto">
-                          <AvatarImage src={activeUser.profilePhoto || `https://picsum.photos/seed/${activeUser.uid}/200`} />
-                        </Avatar>
-                      )}
-                      <div className={cn("space-y-1 md:space-y-2 flex flex-col", isMe ? "items-end" : "items-start")}>
-                        <div className={cn(
-                          "p-3 md:p-4 text-xs md:text-sm leading-relaxed shadow-xl backdrop-blur-md rounded-2xl",
-                          isMe 
-                          ? "bg-primary/20 border border-primary/20 text-white/90 rounded-br-none neon-glow-purple/10" 
-                          : "bg-white/5 border border-white/5 text-white/80 rounded-bl-none"
-                        )}>
-                          {msg.text}
-                        </div>
+                      <div className={cn("space-y-1 md:space-y-2 flex flex-col relative group/msg", isMe ? "items-end" : "items-start")}>
+                        
+                        {msg.replyToId && (
+                           <div className={cn("px-3 py-1.5 bg-white/5 border-l-2 border-primary/40 rounded-t-xl text-[10px] text-white/40 mb-[-8px] max-w-full truncate", isMe ? "mr-4" : "ml-4")}>
+                              <span className="font-bold text-primary/60 block mb-0.5">{msg.replyToSender}</span>
+                              {msg.replyToText}
+                           </div>
+                        )}
+
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <div className={cn(
+                              "p-3 md:p-4 text-xs md:text-sm leading-relaxed shadow-xl backdrop-blur-md rounded-2xl cursor-pointer transition-all hover:scale-[1.02]",
+                              isMe 
+                              ? "bg-primary/20 border border-primary/20 text-white/90 rounded-br-none neon-glow-purple/10" 
+                              : "bg-white/5 border border-white/5 text-white/80 rounded-bl-none",
+                              msg.isStarred && "ring-1 ring-yellow-500/30"
+                            )}>
+                              {msg.text}
+                              {msg.edited && <span className="text-[8px] opacity-30 italic ml-2">(edited)</span>}
+                            </div>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent className="bg-[#0a0c10] border-white/10 text-white min-w-[140px]">
+                            <DropdownMenuItem onClick={() => handleAction('reply', msg)} className="gap-2 cursor-pointer focus:bg-primary/20">
+                              <Reply className="w-3.5 h-3.5" /> Reply
+                            </DropdownMenuItem>
+                            {isMe && (
+                              <DropdownMenuItem onClick={() => handleAction('edit', msg)} className="gap-2 cursor-pointer focus:bg-primary/20">
+                                <Edit2 className="w-3.5 h-3.5" /> Edit
+                              </DropdownMenuItem>
+                            )}
+                            <DropdownMenuItem onClick={() => handleAction('copy', msg)} className="gap-2 cursor-pointer focus:bg-primary/20">
+                              <Copy className="w-3.5 h-3.5" /> Copy
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleAction('star', msg)} className="gap-2 cursor-pointer focus:bg-primary/20">
+                              <Star className={cn("w-3.5 h-3.5", msg.isStarred && "fill-yellow-500 text-yellow-500")} /> Star
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleAction('pin', msg)} className="gap-2 cursor-pointer focus:bg-primary/20">
+                              <Pin className={cn("w-3.5 h-3.5", msg.isPinned && "fill-primary text-primary")} /> Pin
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onClick={() => handleAction('delete_everyone', msg)} className="gap-2 cursor-pointer text-destructive focus:bg-destructive/20">
+                              <Trash2 className="w-3.5 h-3.5" /> Delete
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+
                         <div className="flex items-center gap-1.5 px-1">
+                          {msg.isPinned && <Pin className="w-2.5 h-2.5 text-primary/40 fill-primary/40" />}
+                          {msg.isStarred && <Star className="w-2.5 h-2.5 text-yellow-500/40 fill-yellow-500/40" />}
                           <span className="text-[8px] md:text-[9px] text-white/20 font-bold uppercase tracking-tighter">
                             {msg.timestamp ? format(new Date(msg.timestamp), 'HH:mm') : 'Sending...'}
                           </span>
@@ -476,11 +591,42 @@ export default function Dashboard() {
                 <div ref={messagesEndRef} />
               </div>
 
+              {/* Advanced UI Layers */}
+              {replyingTo && (
+                <div className="px-6 py-2 bg-primary/10 border-t border-primary/20 flex items-center justify-between animate-in slide-in-from-bottom-2">
+                  <div className="flex items-center gap-3">
+                    <div className="w-1 h-8 bg-primary rounded-full" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold text-primary uppercase tracking-widest">Replying to Node</p>
+                      <p className="text-xs text-white/40 truncate max-w-md">{replyingTo.text}</p>
+                    </div>
+                  </div>
+                  <button onClick={() => setReplyingTo(null)} className="p-1.5 rounded-full hover:bg-white/5 text-white/20 hover:text-white transition-colors">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
+              {editingMessage && (
+                <div className="px-6 py-2 bg-accent/10 border-t border-accent/20 flex items-center justify-between animate-in slide-in-from-bottom-2">
+                  <div className="flex items-center gap-3">
+                    <div className="w-1 h-8 bg-accent rounded-full" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold text-accent uppercase tracking-widest">Editing Transmission</p>
+                      <p className="text-xs text-white/40 truncate max-w-md">{editingMessage.text}</p>
+                    </div>
+                  </div>
+                  <button onClick={() => { setEditingMessage(null); setMessage(''); }} className="p-1.5 rounded-full hover:bg-white/5 text-white/20 hover:text-white transition-colors">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+              )}
+
               {/* Message Input */}
               <form onSubmit={handleSendMessage} className="p-4 md:p-6 border-t border-white/5 bg-white/[0.01]">
                 <div className="glass bg-white/[0.03] p-1 md:p-1.5 rounded-[1.5rem] md:rounded-[2rem] border-white/5 flex items-center gap-1 md:gap-2 focus-within:border-primary/30 focus-within:bg-white/[0.05] transition-all group">
                   <div className="flex items-center gap-0.5 md:gap-1 pl-1 md:pl-3">
-                    <button type="button" className="hidden xs:flex p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
+                    <button type="button" className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
                       <Paperclip className="w-4 h-4 md:w-5 md:h-5" />
                     </button>
                     <button type="button" className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
@@ -494,18 +640,33 @@ export default function Dashboard() {
                       handleTyping(true)
                     }}
                     onBlur={() => handleTyping(false)}
-                    placeholder="Transmission..."
+                    placeholder={editingMessage ? "Correcting data..." : "Initialize transmission..."}
                     className="bg-transparent border-none text-white placeholder:text-white/20 h-10 md:h-12 text-sm focus-visible:ring-0 px-1 md:px-2"
                   />
                   <div className="flex items-center gap-0.5 md:gap-1 pr-1">
-                    <button type="button" className="hidden xs:flex p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
-                      <Smile className="w-4 h-4 md:w-5 md:h-5" />
-                    </button>
+                    <Popover open={showEmojiPicker} onOpenChange={setShowEmojiPicker}>
+                      <PopoverTrigger asChild>
+                        <button type="button" className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
+                          <Smile className="w-4 h-4 md:w-5 md:h-5" />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent className="p-0 border-none bg-transparent shadow-none w-auto" side="top">
+                        <EmojiPicker 
+                          onEmojiClick={onEmojiClick}
+                          theme={Theme.DARK}
+                          skinTonesDisabled
+                          searchDisabled
+                          width={300}
+                          height={400}
+                        />
+                      </PopoverContent>
+                    </Popover>
+                    
                     <button type="button" className="hidden sm:flex p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
                       <Mic className="w-5 h-5" />
                     </button>
                     <NeonButton type="submit" disabled={!message.trim()} className="h-9 w-9 md:h-11 md:w-11 rounded-full p-0 flex items-center justify-center neon-glow-purple ml-0.5 md:ml-1">
-                      <Send className="w-4 h-4 md:w-5 md:h-5 rotate-45 -translate-y-0.5" />
+                      {editingMessage ? <Check className="w-5 h-5" /> : <Send className="w-4 h-4 md:w-5 md:h-5 rotate-45 -translate-y-0.5" />}
                     </NeonButton>
                   </div>
                 </div>
@@ -523,7 +684,7 @@ export default function Dashboard() {
         </GlassCard>
       </main>
 
-      {/* Profile Detail Sidebar (Hidden on tablets/mobile) */}
+      {/* Profile Detail Sidebar */}
       <aside className="w-80 hidden lg:flex flex-col gap-4 relative z-10">
         <GlassCard className="h-full border-white/5 overflow-y-auto p-0">
            {activeUser ? (
@@ -539,7 +700,7 @@ export default function Dashboard() {
               </div>
               <div className="px-6 py-6 border-b border-white/5">
                 <h3 className="text-2xl font-headline font-bold text-white mb-1">{activeUser.name || 'Anonymous Node'}</h3>
-                <p className="text-xs text-white/40 mb-4 italic">"Walking through digital shadows."</p>
+                <p className="text-xs text-white/40 mb-4 italic">"{activeUser.bio || "Walking through digital shadows."}"</p>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="glass bg-white/[0.02] p-3 rounded-xl border-white/5">
                     <p className="text-[10px] text-white/20 font-bold uppercase mb-1">Node Rank</p>
@@ -553,24 +714,44 @@ export default function Dashboard() {
                   </div>
                 </div>
               </div>
-              <div className="p-6">
-                <div className="flex items-center justify-between mb-6">
-                  <h4 className="text-xs font-bold text-white/60 uppercase tracking-widest">Aether Modules</h4>
-                  <ChevronDown className="w-4 h-4 text-white/20" />
+
+              <div className="p-6 space-y-6">
+                <div>
+                   <h4 className="text-[10px] font-bold text-white/30 uppercase tracking-[0.2em] mb-4">Pinned Transmissions</h4>
+                   <div className="space-y-3">
+                      {messages.filter(m => m.isPinned).length > 0 ? (
+                        messages.filter(m => m.isPinned).map(m => (
+                          <div key={m.messageId} className="p-3 rounded-xl bg-primary/10 border border-primary/20 text-xs text-white/60">
+                            {m.text}
+                          </div>
+                        ))
+                      ) : (
+                        <p className="text-[10px] text-white/10 italic">No nodes pinned.</p>
+                      )}
+                   </div>
                 </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {[1,2,3,4,5,6].map(i => (
-                    <div key={i} className="aspect-square relative rounded-xl overflow-hidden glass border-white/5 hover:scale-105 transition-transform cursor-pointer group">
-                      <Image src={`https://picsum.photos/seed/img${i}/200`} alt="Shared image" fill className="object-cover opacity-60 group-hover:opacity-100 transition-opacity" />
-                    </div>
-                  ))}
+
+                <div>
+                   <h4 className="text-[10px] font-bold text-white/30 uppercase tracking-[0.2em] mb-4">Starred Modules</h4>
+                   <div className="space-y-3">
+                      {messages.filter(m => m.isStarred).length > 0 ? (
+                        messages.filter(m => m.isStarred).map(m => (
+                          <div key={m.messageId} className="p-3 rounded-xl bg-yellow-500/5 border border-yellow-500/20 text-xs text-white/60">
+                            {m.text}
+                          </div>
+                        ))
+                      ) : (
+                        <p className="text-[10px] text-white/10 italic">No marked protocols.</p>
+                      )}
+                   </div>
                 </div>
               </div>
              </>
            ) : (
              <div className="p-6 text-center mt-10">
                 <p className="text-white/20 text-xs uppercase tracking-widest font-bold">Node Intelligence</p>
-                <p className="text-white/10 text-[10px] mt-4">Waiting for data link...</p>
+                <div className="w-12 h-12 rounded-full border-2 border-white/5 border-t-primary animate-spin mx-auto mt-8 opacity-20" />
+                <p className="text-white/10 text-[10px] mt-4 uppercase tracking-tighter">Scanning Aether...</p>
              </div>
            )}
         </GlassCard>
