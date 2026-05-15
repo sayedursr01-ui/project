@@ -74,7 +74,7 @@ import {
   DropdownMenuSeparator
 } from "@/components/ui/dropdown-menu"
 import { Progress } from "@/components/ui/progress"
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog"
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
@@ -1352,6 +1352,10 @@ export default function Dashboard() {
       {/* Cluster Info Modal */}
       <Dialog open={showGroupInfo} onOpenChange={setShowGroupInfo}>
         <DialogContent className="bg-[#0a0c10] border-white/10 text-white rounded-3xl p-0 overflow-hidden max-w-lg z-[120]">
+          <DialogHeader className="sr-only">
+            <DialogTitle>Cluster Information</DialogTitle>
+            <DialogDescription>View details and manage members of this cluster.</DialogDescription>
+          </DialogHeader>
           {activeEntity && (
             <div className="flex flex-col h-[80vh]">
               <div className="relative h-48">
