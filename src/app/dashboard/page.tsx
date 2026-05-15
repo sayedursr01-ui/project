@@ -1,3 +1,4 @@
+
 "use client"
 
 import { useState, useEffect, useRef, useMemo } from 'react'
@@ -38,7 +39,9 @@ import {
   Pause,
   Download,
   Eye,
-  Maximize2
+  Maximize2,
+  Square,
+  Trash
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -62,6 +65,93 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Progress } from "@/components/ui/progress"
 import { Dialog, DialogContent } from "@/components/ui/dialog"
+
+// Custom Audio Player Component for Voice Messages
+function FuturisticAudioPlayer({ src, name }: { src: string, name?: string }) {
+  const [isPlaying, setIsPlaying] = useState(false)
+  const [duration, setDuration] = useState(0)
+  const [currentTime, setCurrentTime] = useState(0)
+  const audioRef = useRef<HTMLAudioElement | null>(null)
+
+  const togglePlay = () => {
+    if (audioRef.current) {
+      if (isPlaying) {
+        audioRef.current.pause()
+      } else {
+        audioRef.current.play()
+      }
+      setIsPlaying(!isPlaying)
+    }
+  }
+
+  const onLoadedMetadata = () => {
+    if (audioRef.current) setDuration(audioRef.current.duration)
+  }
+
+  const onTimeUpdate = () => {
+    if (audioRef.current) setCurrentTime(audioRef.current.currentTime)
+  }
+
+  const onEnded = () => {
+    setIsPlaying(false)
+    setCurrentTime(0)
+  }
+
+  const formatTime = (time: number) => {
+    const mins = Math.floor(time / 60)
+    const secs = Math.floor(time % 60)
+    return `${mins}:${secs.toString().padStart(2, '0')}`
+  }
+
+  return (
+    <div className="flex flex-col gap-2 p-3 bg-white/5 rounded-2xl border border-white/10 min-w-[240px] md:min-w-[280px] group/audio relative overflow-hidden">
+      <div className="absolute inset-0 bg-primary/5 opacity-0 group-hover/audio:opacity-100 transition-opacity pointer-events-none" />
+      <audio 
+        ref={audioRef} 
+        src={src} 
+        onLoadedMetadata={onLoadedMetadata} 
+        onTimeUpdate={onTimeUpdate} 
+        onEnded={onEnded}
+        className="hidden"
+      />
+      <div className="flex items-center gap-3">
+        <button 
+          onClick={togglePlay}
+          className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center text-primary hover:bg-primary hover:text-white transition-all neon-glow-purple border border-primary/30"
+        >
+          {isPlaying ? <Pause className="w-5 h-5 fill-current" /> : <Play className="w-5 h-5 fill-current ml-1" />}
+        </button>
+        <div className="flex-1 flex flex-col gap-1">
+          <div className="flex items-center justify-between text-[10px] uppercase tracking-widest font-bold text-white/40">
+            <span>Voice Protocol</span>
+            <span>{formatTime(currentTime)} / {formatTime(duration)}</span>
+          </div>
+          <div className="relative h-1.5 bg-white/5 rounded-full overflow-hidden">
+            <div 
+              className="absolute inset-y-0 left-0 bg-primary neon-glow-purple transition-all duration-100"
+              style={{ width: `${(currentTime / duration) * 100}%` }}
+            />
+          </div>
+        </div>
+      </div>
+      <div className="flex gap-1 items-end h-4 px-1 opacity-40">
+        {[...Array(24)].map((_, i) => (
+          <div 
+            key={i} 
+            className={cn(
+              "flex-1 bg-primary rounded-full transition-all duration-300",
+              isPlaying ? "animate-pulse" : ""
+            )} 
+            style={{ 
+              height: `${Math.random() * 80 + 20}%`,
+              animationDelay: `${i * 0.05}s`
+            }} 
+          />
+        ))}
+      </div>
+    </div>
+  )
+}
 
 export default function Dashboard() {
   const isMobile = useIsMobile()
@@ -90,6 +180,18 @@ export default function Dashboard() {
   const [isUploading, setIsUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
   const [previewMedia, setPreviewMedia] = useState<any>(null)
+
+  // Voice Recording State
+  const [isRecording, setIsRecording] = useState(false)
+  const [isRecordingPaused, setIsRecordingPaused] = useState(false)
+  const [recordingDuration, setRecordingDuration] = useState(0)
+  const [visualizerData, setVisualizerData] = useState<number[]>(new Array(30).fill(5))
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null)
+  const audioChunksRef = useRef<Blob[]>([])
+  const recordingIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  const audioContextRef = useRef<AudioContext | null>(null)
+  const analyserRef = useRef<AnalyserNode | null>(null)
+  const animationFrameRef = useRef<number | null>(null)
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const typingTimeoutRef = useRef<NodeJS.Timeout | null>(null)
@@ -192,6 +294,150 @@ export default function Dashboard() {
     }
   }
 
+  // Voice Recording Logic
+  const startRecording = async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      const mediaRecorder = new MediaRecorder(stream)
+      mediaRecorderRef.current = mediaRecorder
+      audioChunksRef.current = []
+
+      // Visualizer Setup
+      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)()
+      audioContextRef.current = audioCtx
+      const source = audioCtx.createMediaStreamSource(stream)
+      const analyser = audioCtx.createAnalyser()
+      analyser.fftSize = 64
+      source.connect(analyser)
+      analyserRef.current = analyser
+
+      const bufferLength = analyser.frequencyBinCount
+      const dataArray = new Uint8Array(bufferLength)
+
+      const updateVisualizer = () => {
+        if (!analyserRef.current) return
+        analyserRef.current.getByteFrequencyData(dataArray)
+        const levels = Array.from(dataArray).slice(0, 30).map(v => Math.max(5, (v / 255) * 40))
+        setVisualizerData(levels)
+        animationFrameRef.current = requestAnimationFrame(updateVisualizer)
+      }
+      updateVisualizer()
+
+      mediaRecorder.ondataavailable = (event) => {
+        audioChunksRef.current.push(event.data)
+      }
+
+      mediaRecorder.onstop = async () => {
+        const audioBlob = new Blob(audioChunksRef.current, { type: 'audio/webm' })
+        if (audioBlob.size > 100) { // Ensure it's not empty or too small
+          await sendMediaNode(audioBlob, 'audio')
+        }
+        stream.getTracks().forEach(track => track.stop())
+        if (audioContextRef.current) audioContextRef.current.close()
+        if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current)
+      }
+
+      mediaRecorder.start()
+      setIsRecording(true)
+      setIsRecordingPaused(false)
+      setRecordingDuration(0)
+      recordingIntervalRef.current = setInterval(() => {
+        setRecordingDuration(prev => prev + 1)
+      }, 1000)
+    } catch (error) {
+      console.error("Recording failed", error)
+      toast({ variant: "destructive", title: "Access Denied", description: "Protocol cannot access microphone hardware." })
+    }
+  }
+
+  const pauseRecording = () => {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+      mediaRecorderRef.current.pause()
+      setIsRecordingPaused(true)
+      if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current)
+    } else if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'paused') {
+      mediaRecorderRef.current.resume()
+      setIsRecordingPaused(false)
+      recordingIntervalRef.current = setInterval(() => {
+        setRecordingDuration(prev => prev + 1)
+      }, 1000)
+    }
+  }
+
+  const stopRecording = (shouldCancel = false) => {
+    if (recordingIntervalRef.current) clearInterval(recordingIntervalRef.current)
+    if (animationFrameRef.current) cancelAnimationFrame(animationFrameRef.current)
+    
+    if (mediaRecorderRef.current) {
+      if (shouldCancel) {
+        audioChunksRef.current = [] // Clear chunks so onstop doesn't send
+      }
+      mediaRecorderRef.current.stop()
+    }
+    
+    setIsRecording(false)
+    setIsRecordingPaused(false)
+    setRecordingDuration(0)
+    setVisualizerData(new Array(30).fill(5))
+  }
+
+  const sendMediaNode = async (file: Blob | File, type: 'image' | 'video' | 'audio' | 'file') => {
+    if (!user || !activeChatId) return
+    setIsUploading(true)
+    setUploadProgress(20)
+
+    try {
+      const reader = new FileReader()
+      const mediaData = await new Promise<string>((resolve) => {
+        reader.onload = () => resolve(reader.result as string)
+        reader.readAsDataURL(file)
+      })
+
+      setUploadProgress(60)
+      const chatId = getChatId(user.uid, activeChatId)
+      const newMessageRef = push(ref(db, `messages/${chatId}`))
+      const timestamp = serverTimestamp()
+
+      const msgData: any = {
+        messageId: newMessageRef.key,
+        senderId: user.uid,
+        receiverId: activeChatId,
+        text: type === 'audio' ? 'Voice Transmission' : (file as File).name || `${type} module`,
+        timestamp: timestamp,
+        seen: false,
+        delivered: true,
+        edited: false,
+        deleted: false,
+        media: {
+          type: type,
+          data: mediaData,
+          name: (file as File).name || `transmission_${Date.now()}`,
+          size: file.size,
+          mimeType: file.type
+        }
+      }
+
+      await set(newMessageRef, msgData)
+      setUploadProgress(100)
+      
+      const updates: Record<string, any> = {}
+      const lastMsg = `[${type.toUpperCase()}]`
+      updates[`user_chats/${user.uid}/${activeChatId}/lastMessage`] = lastMsg
+      updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
+      updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = lastMsg
+      updates[`user_chats/${activeChatId}/${user.uid}/timestamp`] = timestamp
+      update(ref(db), updates)
+    } catch (error) {
+      console.error(error)
+      toast({ variant: "destructive", title: "Transmission Failed", description: "Aether link unstable. Could not send media." })
+    } finally {
+      setTimeout(() => {
+        setIsUploading(false)
+        setUploadProgress(0)
+      }, 500)
+    }
+  }
+
   // Media Compression & Upload Logic
   const compressImage = (file: File): Promise<string> => {
     return new Promise((resolve) => {
@@ -233,79 +479,17 @@ export default function Dashboard() {
     const file = e.target.files?.[0]
     if (!file || !user || !activeChatId) return
 
-    // Limit size for RTDB Base64 (approx 5MB limit recommended for performance)
     if (file.size > 5 * 1024 * 1024) {
       toast({ variant: "destructive", title: "File too large", description: "Maximum protocol limit is 5MB for optimized transmission." })
       return
     }
 
-    setIsUploading(true)
-    setUploadProgress(10)
+    let type: 'image' | 'video' | 'audio' | 'file' = 'file'
+    if (file.type.startsWith('image/')) type = 'image'
+    else if (file.type.startsWith('video/')) type = 'video'
+    else if (file.type.startsWith('audio/')) type = 'audio'
 
-    try {
-      let mediaData = ""
-      let mediaType: 'image' | 'video' | 'audio' | 'file' = 'file'
-
-      if (file.type.startsWith('image/')) {
-        mediaType = 'image'
-        mediaData = await compressImage(file)
-      } else {
-        if (file.type.startsWith('video/')) mediaType = 'video'
-        else if (file.type.startsWith('audio/')) mediaType = 'audio'
-        
-        mediaData = await new Promise((resolve) => {
-          const reader = new FileReader()
-          reader.readAsDataURL(file)
-          reader.onload = () => resolve(reader.result as string)
-        })
-      }
-
-      setUploadProgress(60)
-
-      const chatId = getChatId(user.uid, activeChatId)
-      const newMessageRef = push(ref(db, `messages/${chatId}`))
-      const timestamp = serverTimestamp()
-
-      const msgData: any = {
-        messageId: newMessageRef.key,
-        senderId: user.uid,
-        receiverId: activeChatId,
-        text: mediaType === 'image' ? 'Image shared' : file.name,
-        timestamp: timestamp,
-        seen: false,
-        delivered: true,
-        edited: false,
-        deleted: false,
-        media: {
-          type: mediaType,
-          data: mediaData,
-          name: file.name,
-          size: file.size,
-          mimeType: file.type
-        }
-      }
-
-      await set(newMessageRef, msgData)
-      setUploadProgress(100)
-      
-      const updates: Record<string, any> = {}
-      const lastMsg = `[${mediaType.toUpperCase()}] ${file.name}`
-      updates[`user_chats/${user.uid}/${activeChatId}/lastMessage`] = lastMsg
-      updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
-      updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = lastMsg
-      updates[`user_chats/${activeChatId}/${user.uid}/timestamp`] = timestamp
-      update(ref(db), updates)
-
-      toast({ title: "Module Transmitted", description: `${mediaType} has been securely uploaded.` })
-    } catch (error) {
-      console.error(error)
-      toast({ variant: "destructive", title: "Transmission Failed", description: "Could not upload module to the Aether." })
-    } finally {
-      setTimeout(() => {
-        setIsUploading(false)
-        setUploadProgress(0)
-      }, 1000)
-    }
+    await sendMediaNode(file, type)
   }
 
   const handleSendMessage = (e?: React.FormEvent) => {
@@ -462,14 +646,7 @@ export default function Dashboard() {
           </div>
         )
       case 'audio':
-        return (
-          <div className="flex items-center gap-3 p-3 bg-white/5 rounded-xl border border-white/10 min-w-[200px]">
-            <div className="w-10 h-10 rounded-full bg-primary/20 flex items-center justify-center">
-              <Mic className="w-5 h-5 text-primary" />
-            </div>
-            <audio src={media.data} controls className="h-8 w-full filter invert" />
-          </div>
-        )
+        return <FuturisticAudioPlayer src={media.data} name={media.name} />
       case 'file':
       default:
         return (
@@ -800,70 +977,116 @@ export default function Dashboard() {
                 </div>
               )}
 
-              {/* Message Input */}
-              <form onSubmit={handleSendMessage} className="p-4 md:p-6 border-t border-white/5 bg-white/[0.01]">
-                <div className="glass bg-white/[0.03] p-1 md:p-1.5 rounded-[1.5rem] md:rounded-[2rem] border-white/5 flex items-center gap-1 md:gap-2 focus-within:border-primary/30 focus-within:bg-white/[0.05] transition-all group">
-                  <div className="flex items-center gap-0.5 md:gap-1 pl-1 md:pl-3">
-                    <input 
-                      type="file" 
-                      ref={fileInputRef} 
-                      className="hidden" 
-                      onChange={handleFileUpload}
-                      accept="image/*,video/*,audio/*,.pdf,.txt,.zip,.doc,.docx"
+              {/* Message Input & Voice Recording Overlay */}
+              <div className="p-4 md:p-6 border-t border-white/5 bg-white/[0.01]">
+                {isRecording ? (
+                  <div className="glass bg-primary/10 p-3 md:p-4 rounded-[1.5rem] md:rounded-[2rem] border-primary/20 flex items-center gap-4 animate-in slide-in-from-bottom-4">
+                    <div className="flex items-center gap-4 flex-1">
+                      <div className="flex items-center gap-2 px-3 py-1.5 bg-destructive/10 rounded-full border border-destructive/20">
+                        <div className="w-2 h-2 rounded-full bg-destructive animate-pulse" />
+                        <span className="text-xs font-bold text-destructive font-mono">{Math.floor(recordingDuration / 60)}:{String(recordingDuration % 60).padStart(2, '0')}</span>
+                      </div>
+                      <div className="flex-1 flex items-end gap-1 h-8">
+                        {visualizerData.map((level, i) => (
+                          <div 
+                            key={i} 
+                            className="flex-1 bg-primary rounded-full transition-all duration-75"
+                            style={{ height: `${level}%` }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button 
+                        type="button" 
+                        onClick={() => stopRecording(true)}
+                        className="p-2.5 rounded-full bg-white/5 text-white/40 hover:text-destructive hover:bg-destructive/10 transition-all"
+                      >
+                        <Trash className="w-5 h-5" />
+                      </button>
+                      <button 
+                        type="button" 
+                        onClick={pauseRecording}
+                        className="p-2.5 rounded-full bg-white/5 text-primary hover:bg-primary/10 transition-all"
+                      >
+                        {isRecordingPaused ? <Play className="w-5 h-5 fill-current" /> : <Pause className="w-5 h-5 fill-current" />}
+                      </button>
+                      <NeonButton 
+                        onClick={() => stopRecording(false)}
+                        className="h-11 w-11 rounded-full p-0 flex items-center justify-center neon-glow-purple"
+                      >
+                        <Send className="w-5 h-5 rotate-45 -translate-y-0.5" />
+                      </NeonButton>
+                    </div>
+                  </div>
+                ) : (
+                  <form onSubmit={handleSendMessage} className="glass bg-white/[0.03] p-1 md:p-1.5 rounded-[1.5rem] md:rounded-[2rem] border-white/5 flex items-center gap-1 md:gap-2 focus-within:border-primary/30 focus-within:bg-white/[0.05] transition-all group">
+                    <div className="flex items-center gap-0.5 md:gap-1 pl-1 md:pl-3">
+                      <input 
+                        type="file" 
+                        ref={fileInputRef} 
+                        className="hidden" 
+                        onChange={handleFileUpload}
+                        accept="image/*,video/*,audio/*,.pdf,.txt,.zip,.doc,.docx"
+                      />
+                      <button 
+                        type="button" 
+                        onClick={() => fileInputRef.current?.click()}
+                        className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all"
+                      >
+                        <Paperclip className="w-4 h-4 md:w-5 md:h-5" />
+                      </button>
+                      <button 
+                        type="button" 
+                        onClick={() => fileInputRef.current?.click()}
+                        className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all"
+                      >
+                        <ImageIcon className="w-4 h-4 md:w-5 md:h-5" />
+                      </button>
+                    </div>
+                    <Input 
+                      value={message}
+                      onChange={(e) => {
+                        setMessage(e.target.value)
+                        handleTyping(true)
+                      }}
+                      onBlur={() => handleTyping(false)}
+                      placeholder={editingMessage ? "Correcting data..." : "Initialize transmission..."}
+                      className="bg-transparent border-none text-white placeholder:text-white/20 h-10 md:h-12 text-sm focus-visible:ring-0 px-1 md:px-2"
                     />
-                    <button 
-                      type="button" 
-                      onClick={() => fileInputRef.current?.click()}
-                      className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all"
-                    >
-                      <Paperclip className="w-4 h-4 md:w-5 md:h-5" />
-                    </button>
-                    <button 
-                      type="button" 
-                      onClick={() => fileInputRef.current?.click()}
-                      className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all"
-                    >
-                      <ImageIcon className="w-4 h-4 md:w-5 md:h-5" />
-                    </button>
-                  </div>
-                  <Input 
-                    value={message}
-                    onChange={(e) => {
-                      setMessage(e.target.value)
-                      handleTyping(true)
-                    }}
-                    onBlur={() => handleTyping(false)}
-                    placeholder={editingMessage ? "Correcting data..." : "Initialize transmission..."}
-                    className="bg-transparent border-none text-white placeholder:text-white/20 h-10 md:h-12 text-sm focus-visible:ring-0 px-1 md:px-2"
-                  />
-                  <div className="flex items-center gap-0.5 md:gap-1 pr-1">
-                    <Popover open={showEmojiPicker} onOpenChange={setShowEmojiPicker}>
-                      <PopoverTrigger asChild>
-                        <button type="button" className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
-                          <Smile className="w-4 h-4 md:w-5 md:h-5" />
-                        </button>
-                      </PopoverTrigger>
-                      <PopoverContent className="p-0 border-none bg-transparent shadow-none w-auto" side="top">
-                        <EmojiPicker 
-                          onEmojiClick={(emojiData) => setMessage(prev => prev + emojiData.emoji)}
-                          theme={Theme.DARK}
-                          skinTonesDisabled
-                          searchDisabled
-                          width={300}
-                          height={400}
-                        />
-                      </PopoverContent>
-                    </Popover>
-                    
-                    <button type="button" className="hidden sm:flex p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
-                      <Mic className="w-5 h-5" />
-                    </button>
-                    <NeonButton type="submit" disabled={!message.trim()} className="h-9 w-9 md:h-11 md:w-11 rounded-full p-0 flex items-center justify-center neon-glow-purple ml-0.5 md:ml-1">
-                      {editingMessage ? <Check className="w-5 h-5" /> : <Send className="w-4 h-4 md:w-5 md:h-5 rotate-45 -translate-y-0.5" />}
-                    </NeonButton>
-                  </div>
-                </div>
-              </form>
+                    <div className="flex items-center gap-0.5 md:gap-1 pr-1">
+                      <Popover open={showEmojiPicker} onOpenChange={setShowEmojiPicker}>
+                        <PopoverTrigger asChild>
+                          <button type="button" className="p-2 md:p-2.5 rounded-full text-white/40 hover:text-white hover:bg-white/5 transition-all">
+                            <Smile className="w-4 h-4 md:w-5 md:h-5" />
+                          </button>
+                        </PopoverTrigger>
+                        <PopoverContent className="p-0 border-none bg-transparent shadow-none w-auto" side="top">
+                          <EmojiPicker 
+                            onEmojiClick={(emojiData) => setMessage(prev => prev + emojiData.emoji)}
+                            theme={Theme.DARK}
+                            skinTonesDisabled
+                            searchDisabled
+                            width={300}
+                            height={400}
+                          />
+                        </PopoverContent>
+                      </Popover>
+                      
+                      <button 
+                        type="button" 
+                        onClick={startRecording}
+                        className="flex p-2 md:p-2.5 rounded-full text-white/40 hover:text-primary hover:bg-primary/5 transition-all"
+                      >
+                        <Mic className="w-4 h-4 md:w-5 md:h-5" />
+                      </button>
+                      <NeonButton type="submit" disabled={!message.trim()} className="h-9 w-9 md:h-11 md:w-11 rounded-full p-0 flex items-center justify-center neon-glow-purple ml-0.5 md:ml-1">
+                        {editingMessage ? <Check className="w-5 h-5" /> : <Send className="w-4 h-4 md:w-5 md:h-5 rotate-45 -translate-y-0.5" />}
+                      </NeonButton>
+                    </div>
+                  </form>
+                )}
+              </div>
             </>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-8">
