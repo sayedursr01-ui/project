@@ -1,7 +1,7 @@
 
 "use client"
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { GlassCard } from '@/components/chat/GlassCard'
 import { NeonButton } from '@/components/ui/neon-button'
 import { Input } from '@/components/ui/input'
@@ -11,7 +11,7 @@ import {
   Settings, 
   MoreVertical, 
   Send, 
-  Image as ImageIcon, 
+  ImageIcon, 
   Paperclip, 
   Smile, 
   Mic,
@@ -22,10 +22,16 @@ import {
   Users,
   Bell,
   LogOut,
-  ChevronDown
+  ChevronDown,
+  Loader2
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
+import { useAuth, useUser, useDatabase } from '@/firebase'
+import { signOut } from 'firebase/auth'
+import { ref, onValue, off } from 'firebase/database'
+import { useRouter } from 'next/navigation'
+import Image from 'next/image'
 
 const CHATS = [
   { id: 1, name: 'Cipher Ghost', status: 'online', lastMsg: 'The uplink is stable.', time: '2m', unread: 3, type: 'direct' },
@@ -38,14 +44,50 @@ const CHATS = [
 export default function Dashboard() {
   const [activeChat, setActiveChat] = useState(CHATS[0])
   const [message, setMessage] = useState('')
+  const [userData, setUserData] = useState<any>(null)
+  
+  const { auth, db } = useAuth()
+  const { user, loading } = useUser()
+  const router = useRouter()
+
+  useEffect(() => {
+    if (!loading && !user) {
+      router.push('/auth')
+    }
+  }, [user, loading, router])
+
+  useEffect(() => {
+    if (user) {
+      const userRef = ref(db, `users/${user.uid}`)
+      onValue(userRef, (snapshot) => {
+        setUserData(snapshot.val())
+      })
+      return () => off(userRef)
+    }
+  }, [user, db])
+
+  const handleLogout = async () => {
+    try {
+      await signOut(auth)
+      router.push('/auth')
+    } catch (error) {
+      console.error("Logout failed", error)
+    }
+  }
+
+  if (loading || !user) {
+    return (
+      <div className="h-screen bg-background flex items-center justify-center">
+        <Loader2 className="w-12 h-12 text-primary animate-spin" />
+      </div>
+    )
+  }
 
   return (
     <div className="h-screen bg-background flex p-4 gap-4 overflow-hidden relative">
-      {/* Dynamic Background Blurs */}
       <div className="absolute top-0 right-0 w-[400px] h-[400px] bg-primary/5 rounded-full blur-[100px] pointer-events-none" />
       <div className="absolute bottom-0 left-0 w-[400px] h-[400px] bg-accent/5 rounded-full blur-[100px] pointer-events-none" />
 
-      {/* Main Sidebar (Mini) */}
       <aside className="w-20 glass rounded-3xl flex flex-col items-center py-8 gap-10 relative z-10 border-white/5">
         <div className="w-12 h-12 rounded-2xl bg-primary flex items-center justify-center neon-glow-purple border border-primary/50 group cursor-pointer transition-transform hover:scale-110">
           <MessageSquare className="w-6 h-6 text-white" />
@@ -70,13 +112,15 @@ export default function Dashboard() {
           <div className="p-3 rounded-2xl bg-transparent text-white/40 cursor-pointer hover:bg-white/5 transition-all">
             <Settings className="w-6 h-6" />
           </div>
-          <div className="p-3 rounded-2xl bg-transparent text-destructive/40 cursor-pointer hover:bg-destructive/10 hover:text-destructive transition-all">
+          <button 
+            onClick={handleLogout}
+            className="p-3 rounded-2xl bg-transparent text-destructive/40 cursor-pointer hover:bg-destructive/10 hover:text-destructive transition-all"
+          >
             <LogOut className="w-6 h-6" />
-          </div>
+          </button>
         </div>
       </aside>
 
-      {/* Chat List Sidebar */}
       <aside className="w-[380px] flex flex-col gap-4 relative z-10">
         <GlassCard className="h-full flex flex-col p-0 border-white/5">
           <div className="p-6 border-b border-white/5">
@@ -91,7 +135,7 @@ export default function Dashboard() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
               <Input 
                 placeholder="Search encrypted nodes..." 
-                className="bg-white/5 border-transparent pl-10 h-11 text-sm focus:ring-primary/20 transition-all rounded-xl"
+                className="bg-white/5 border-transparent pl-10 h-11 text-sm rounded-xl"
               />
             </div>
           </div>
@@ -140,11 +184,11 @@ export default function Dashboard() {
           <div className="p-4 border-t border-white/5">
              <div className="glass bg-white/[0.02] p-4 rounded-2xl flex items-center gap-4">
                 <Avatar className="w-10 h-10 border border-white/10">
-                   <AvatarImage src="https://picsum.photos/seed/user1/200" />
-                   <AvatarFallback>U</AvatarFallback>
+                   <AvatarImage src={userData?.profilePhoto || "https://picsum.photos/seed/user1/200"} />
+                   <AvatarFallback>{userData?.name?.[0] || 'U'}</AvatarFallback>
                 </Avatar>
                 <div className="flex-1 min-w-0">
-                  <p className="text-xs font-bold text-white truncate">Cipher_User</p>
+                  <p className="text-xs font-bold text-white truncate">{userData?.username || 'Cipher_User'}</p>
                   <p className="text-[10px] text-green-500 uppercase tracking-widest font-bold flex items-center gap-1">
                     <div className="w-1 h-1 rounded-full bg-green-500 animate-pulse" /> Active Uplink
                   </p>
@@ -155,10 +199,8 @@ export default function Dashboard() {
         </GlassCard>
       </aside>
 
-      {/* Chat Area */}
       <main className="flex-1 flex flex-col gap-4 relative z-10">
         <GlassCard className="flex-1 flex flex-col p-0 border-white/5 overflow-hidden">
-          {/* Top Bar */}
           <div className="p-6 border-b border-white/5 flex items-center justify-between bg-white/[0.01]">
             <div className="flex items-center gap-4">
               <Avatar className="w-12 h-12 border-2 border-primary/20">
@@ -200,13 +242,11 @@ export default function Dashboard() {
             </div>
           </div>
 
-          {/* Messages Area */}
           <div className="flex-1 overflow-y-auto p-8 space-y-8 bg-gradient-to-b from-transparent to-white/[0.02]">
             <div className="flex justify-center">
                <span className="text-[10px] uppercase tracking-[0.3em] font-bold text-white/20 bg-white/5 px-4 py-1.5 rounded-full border border-white/5">Protocol Synchronized: Nov 24, 2026</span>
             </div>
 
-            {/* Mock Messages */}
             <div className="flex gap-4 max-w-[70%]">
               <Avatar className="w-8 h-8 border border-white/5 mt-auto">
                 <AvatarImage src={`https://picsum.photos/seed/${activeChat.id}/200`} />
@@ -221,40 +261,17 @@ export default function Dashboard() {
 
             <div className="flex flex-row-reverse gap-4 max-w-[70%] ml-auto">
               <Avatar className="w-8 h-8 border border-primary/20 mt-auto">
-                <AvatarImage src="https://picsum.photos/seed/user1/200" />
+                <AvatarImage src={userData?.profilePhoto || "https://picsum.photos/seed/user1/200"} />
               </Avatar>
               <div className="space-y-2 flex flex-col items-end">
                  <div className="bg-primary/20 border border-primary/20 rounded-2xl rounded-br-none p-4 text-sm text-white/90 leading-relaxed shadow-xl backdrop-blur-md neon-glow-purple/20">
                    Understood. Proceeding with phase 2 initialization. Any interference detected in the aether?
                  </div>
-                 <div className="glass p-3 rounded-2xl border-white/5 mt-2 flex items-center gap-3">
-                    <ImageIcon className="w-4 h-4 text-primary" />
-                    <span className="text-xs text-white/60">Phase2_Schematic.qmap</span>
-                    <Badge variant="outline" className="text-[8px] border-white/10 text-white/40">14.2 MB</Badge>
-                 </div>
                  <span className="text-[10px] text-primary/40 font-bold pr-1">09:44:12 AM · DELIVERED</span>
-              </div>
-            </div>
-
-            <div className="flex gap-4 max-w-[70%]">
-              <Avatar className="w-8 h-8 border border-white/5 mt-auto">
-                <AvatarImage src={`https://picsum.photos/seed/${activeChat.id}/200`} />
-              </Avatar>
-              <div className="space-y-2">
-                 <div className="bg-white/5 border border-white/5 rounded-2xl rounded-bl-none p-4 text-sm text-white/80 leading-relaxed shadow-xl backdrop-blur-md">
-                   Negative. The signal is pure. Continue with the sequence.
-                 </div>
-                 <div className="flex items-center gap-2 mt-2">
-                   <div className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.3s]" />
-                   <div className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce [animation-delay:-0.15s]" />
-                   <div className="w-1.5 h-1.5 rounded-full bg-primary animate-bounce" />
-                   <span className="text-[10px] text-white/20 font-bold uppercase tracking-widest ml-2 italic">Node is transmitting...</span>
-                 </div>
               </div>
             </div>
           </div>
 
-          {/* Input Area */}
           <div className="p-6 border-t border-white/5 bg-white/[0.01]">
              <div className="glass bg-white/[0.03] p-1.5 rounded-[2rem] border-white/5 flex items-center gap-2 focus-within:border-primary/30 focus-within:bg-white/[0.05] transition-all group">
                 <div className="flex items-center gap-1 pl-3">
@@ -270,7 +287,7 @@ export default function Dashboard() {
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   placeholder={`Send secure transmission to ${activeChat.name.split(' ')[0]}...`}
-                  className="bg-transparent border-none text-white placeholder:text-white/20 h-12 text-sm focus-visible:ring-0 focus-visible:ring-offset-0 px-2"
+                  className="bg-transparent border-none text-white placeholder:text-white/20 h-12 text-sm focus-visible:ring-0 px-2"
                 />
 
                 <div className="flex items-center gap-1 pr-1">
@@ -285,24 +302,10 @@ export default function Dashboard() {
                    </NeonButton>
                 </div>
              </div>
-             <div className="flex items-center justify-between mt-4 px-2">
-                <div className="flex items-center gap-4 text-[10px] text-white/20 font-bold uppercase tracking-widest">
-                   <div className="flex items-center gap-1.5">
-                      <div className="w-1.5 h-1.5 rounded-full bg-primary" /> AES-4096-CTR
-                   </div>
-                   <div className="flex items-center gap-1.5">
-                      <div className="w-1.5 h-1.5 rounded-full bg-accent" /> Node: Orbit-7
-                   </div>
-                </div>
-                <div className="text-[10px] text-white/20 font-bold uppercase tracking-widest flex items-center gap-1">
-                  Uplink Latency: <span className="text-green-500">2.4 ms</span>
-                </div>
-             </div>
           </div>
         </GlassCard>
       </main>
 
-      {/* Right Utility Bar */}
       <aside className="w-80 hidden xl:flex flex-col gap-4 relative z-10">
         <GlassCard className="h-full border-white/5 overflow-y-auto p-0">
            <div className="relative h-48">
@@ -311,7 +314,6 @@ export default function Dashboard() {
                 alt="Profile cover" 
                 fill 
                 className="object-cover opacity-40 grayscale"
-                data-ai-hint="futuristic tech background"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-card to-transparent" />
               <div className="absolute bottom-4 left-6 flex items-end gap-4">
@@ -351,30 +353,17 @@ export default function Dashboard() {
                         alt="Shared image" 
                         fill 
                         className="object-cover opacity-60 group-hover:opacity-100 transition-opacity"
-                        data-ai-hint="futuristic city"
                        />
                     </div>
                  ))}
               </div>
 
-              <div className="mt-8 space-y-4">
-                 <h4 className="text-xs font-bold text-white/60 uppercase tracking-widest mb-6">Security Settings</h4>
-                 <div className="flex items-center justify-between">
-                    <span className="text-xs text-white/40">Auto-Purge History</span>
-                    <Badge variant="outline" className="text-[8px] h-4 text-primary border-primary/20">Enabled</Badge>
-                 </div>
-                 <div className="flex items-center justify-between">
-                    <span className="text-xs text-white/40">Zero-Trace Routing</span>
-                    <Badge variant="outline" className="text-[8px] h-4 text-accent border-accent/20">Active</Badge>
-                 </div>
-                 <div className="flex items-center justify-between">
-                    <span className="text-xs text-white/40">Quantum Shielding</span>
-                    <Badge variant="outline" className="text-[8px] h-4 text-white/20 border-white/10">Disabled</Badge>
-                 </div>
-              </div>
-
               <div className="mt-10">
-                 <NeonButton variant="ghost" className="w-full text-xs border-white/5 text-white/40 hover:text-white hover:bg-destructive/10 hover:border-destructive/20 transition-all">
+                 <NeonButton 
+                  variant="ghost" 
+                  onClick={handleLogout}
+                  className="w-full text-xs border-white/5 text-white/40 hover:text-white hover:bg-destructive/10 hover:border-destructive/20 transition-all"
+                 >
                    Terminate Connection Link
                  </NeonButton>
               </div>
