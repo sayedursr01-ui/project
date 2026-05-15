@@ -1,16 +1,129 @@
 
 "use client"
 
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { NeonButton } from '@/components/ui/neon-button'
 import { GlassCard } from '@/components/chat/GlassCard'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { MessageSquare, Mail, Lock, User, Github, Chrome, ArrowLeft } from 'lucide-react'
+import { MessageSquare, Mail, Lock, User, Github, Chrome, ArrowLeft, Loader2 } from 'lucide-react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
+import { useAuth, useDatabase } from '@/firebase'
+import { 
+  createUserWithEmailAndPassword, 
+  signInWithEmailAndPassword,
+  updateProfile
+} from 'firebase/auth'
+import { ref, set, get, child, serverTimestamp } from 'firebase/database'
+import { useToast } from '@/hooks/use-toast'
 
 export default function AuthPage() {
   const [isLogin, setIsLogin] = useState(true)
+  const [loading, setLoading] = useState(false)
+  const [formData, setFormData] = useState({
+    name: '',
+    username: '',
+    email: '',
+    password: '',
+    confirmPassword: ''
+  })
+  
+  const router = useRouter()
+  const { auth, db } = useAuth()
+  const { toast } = useToast()
+
+  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const { name, value } = e.target
+    setFormData(prev => ({ ...prev, [name]: value }))
+  }
+
+  const validateSignup = async () => {
+    if (!formData.name || !formData.username || !formData.email || !formData.password) {
+      toast({ variant: "destructive", title: "Required Fields", description: "Please fill in all protocol parameters." })
+      return false
+    }
+    if (formData.username.length < 3) {
+      toast({ variant: "destructive", title: "Invalid Node ID", description: "Username must be at least 3 characters." })
+      return false
+    }
+    if (formData.password.length < 6) {
+      toast({ variant: "destructive", title: "Weak Pass-Key", description: "Password must be at least 6 characters." })
+      return false
+    }
+    if (formData.password !== formData.confirmPassword) {
+      toast({ variant: "destructive", title: "Mismatched Keys", description: "Passwords do not match." })
+      return false
+    }
+
+    // Check for duplicate username in RTDB
+    const usernameRef = ref(db, `usernames/${formData.username.toLowerCase()}`)
+    const snapshot = await get(usernameRef)
+    if (snapshot.exists()) {
+      toast({ variant: "destructive", title: "Node ID Taken", description: "This username is already initialized in the Aether." })
+      return false
+    }
+
+    return true
+  }
+
+  const handleAuth = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setLoading(true)
+
+    try {
+      if (isLogin) {
+        // Login Logic (to be fully implemented later, but adding basic auth here)
+        await signInWithEmailAndPassword(auth, formData.email, formData.password)
+        toast({ title: "Uplink Established", description: "Authentication protocol successful." })
+        router.push('/dashboard')
+      } else {
+        // Signup Logic
+        const isValid = await validateSignup()
+        if (!isValid) {
+          setLoading(false)
+          return
+        }
+
+        const userCredential = await createUserWithEmailAndPassword(auth, formData.email, formData.password)
+        const user = userCredential.user
+
+        // Update Auth Profile
+        await updateProfile(user, { displayName: formData.name })
+
+        // Save to Realtime Database
+        const userData = {
+          uid: user.uid,
+          name: formData.name,
+          username: formData.username,
+          email: formData.email,
+          profilePhoto: `https://picsum.photos/seed/${user.uid}/200`,
+          bio: "Initializing node bio...",
+          onlineStatus: 'online',
+          lastSeen: serverTimestamp(),
+          createdAt: serverTimestamp()
+        }
+
+        // Store user and map username for fast lookup
+        await set(ref(db, `users/${user.uid}`), userData)
+        await set(ref(db, `usernames/${formData.username.toLowerCase()}`), user.uid)
+
+        toast({ title: "Node Initialized", description: "Your presence is now recorded in the decentralized network." })
+        router.push('/dashboard')
+      }
+    } catch (error: any) {
+      console.error(error)
+      let errorMessage = "An unexpected error occurred during the transmission."
+      if (error.code === 'auth/email-already-in-use') errorMessage = "This protocol address is already registered."
+      if (error.code === 'auth/invalid-email') errorMessage = "Invalid protocol address format."
+      if (error.code === 'auth/weak-password') errorMessage = "Pass-key protocol strength insufficient."
+      if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password') errorMessage = "Invalid access credentials."
+
+      toast({ variant: "destructive", title: "Protocol Error", description: errorMessage })
+    } finally {
+      setLoading(false)
+    }
+  }
 
   return (
     <div className="min-h-screen relative flex items-center justify-center p-6 overflow-hidden">
@@ -43,18 +156,36 @@ export default function AuthPage() {
         <GlassCard className="border-white/10 shadow-2xl overflow-hidden relative group">
           <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary via-accent to-secondary opacity-50" />
           
-          <form className="space-y-6">
+          <form className="space-y-4" onSubmit={handleAuth}>
             {!isLogin && (
-              <div className="space-y-2">
-                <Label className="text-white/60 text-xs font-headline uppercase tracking-widest pl-1">Display Name</Label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
-                  <Input 
-                    placeholder="Cipher" 
-                    className="bg-white/[0.03] border-white/5 pl-10 focus:border-primary/50 focus:ring-primary/20 transition-all h-12"
-                  />
+              <>
+                <div className="space-y-2">
+                  <Label className="text-white/60 text-xs font-headline uppercase tracking-widest pl-1">Legal Identity</Label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
+                    <Input 
+                      name="name"
+                      value={formData.name}
+                      onChange={handleInputChange}
+                      placeholder="John Doe" 
+                      className="bg-white/[0.03] border-white/5 pl-10 focus:border-primary/50 focus:ring-primary/20 transition-all h-12"
+                    />
+                  </div>
                 </div>
-              </div>
+                <div className="space-y-2">
+                  <Label className="text-white/60 text-xs font-headline uppercase tracking-widest pl-1">Display Name (Node ID)</Label>
+                  <div className="relative">
+                    <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
+                    <Input 
+                      name="username"
+                      value={formData.username}
+                      onChange={handleInputChange}
+                      placeholder="Cipher" 
+                      className="bg-white/[0.03] border-white/5 pl-10 focus:border-primary/50 focus:ring-primary/20 transition-all h-12"
+                    />
+                  </div>
+                </div>
+              </>
             )}
 
             <div className="space-y-2">
@@ -62,7 +193,10 @@ export default function AuthPage() {
               <div className="relative">
                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
                 <Input 
+                  name="email"
                   type="email" 
+                  value={formData.email}
+                  onChange={handleInputChange}
                   placeholder="name@aether.net" 
                   className="bg-white/[0.03] border-white/5 pl-10 focus:border-primary/50 focus:ring-primary/20 transition-all h-12"
                 />
@@ -77,18 +211,45 @@ export default function AuthPage() {
               <div className="relative">
                 <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
                 <Input 
+                  name="password"
                   type="password" 
+                  value={formData.password}
+                  onChange={handleInputChange}
                   placeholder="••••••••" 
                   className="bg-white/[0.03] border-white/5 pl-10 focus:border-primary/50 focus:ring-primary/20 transition-all h-12"
                 />
               </div>
             </div>
 
-            <Link href="/dashboard" className="block">
-              <NeonButton className="w-full h-12 font-headline font-bold text-base" variant={isLogin ? 'purple' : 'cyan'}>
-                {isLogin ? 'Log In' : 'Sign Up'}
-              </NeonButton>
-            </Link>
+            {!isLogin && (
+              <div className="space-y-2">
+                <Label className="text-white/60 text-xs font-headline uppercase tracking-widest pl-1">Verify Pass-Key</Label>
+                <div className="relative">
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
+                  <Input 
+                    name="confirmPassword"
+                    type="password" 
+                    value={formData.confirmPassword}
+                    onChange={handleInputChange}
+                    placeholder="••••••••" 
+                    className="bg-white/[0.03] border-white/5 pl-10 focus:border-primary/50 focus:ring-primary/20 transition-all h-12"
+                  />
+                </div>
+              </div>
+            )}
+
+            <NeonButton 
+              type="submit"
+              disabled={loading}
+              className="w-full h-12 font-headline font-bold text-base mt-4" 
+              variant={isLogin ? 'purple' : 'cyan'}
+            >
+              {loading ? (
+                <Loader2 className="w-5 h-5 animate-spin" />
+              ) : (
+                isLogin ? 'Log In' : 'Sign Up'
+              )}
+            </NeonButton>
 
             <div className="relative my-8">
               <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-white/5"></div></div>
@@ -109,7 +270,10 @@ export default function AuthPage() {
         <p className="mt-8 text-center text-sm text-white/30">
           {isLogin ? "New to the protocol? " : "Already connected? "}
           <button 
-            onClick={() => setIsLogin(!isLogin)}
+            onClick={() => {
+              setIsLogin(!isLogin)
+              setFormData({ name: '', username: '', email: '', password: '', confirmPassword: '' })
+            }}
             className="text-primary hover:underline font-medium"
           >
             {isLogin ? "Initialize Node" : "Access Uplink"}
