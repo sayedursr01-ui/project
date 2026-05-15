@@ -1010,7 +1010,27 @@ export default function Dashboard() {
             <div className="p-4 md:p-6 border-b border-white/5">
               <div className="flex items-center justify-between mb-6">
                 <h2 className="text-lg font-headline font-bold text-white uppercase tracking-wider">Aether Feeds</h2>
-                <div className="p-2 rounded-lg hover:bg-white/5 cursor-pointer text-white/40"><MoreVertical className="w-5 h-5" /></div>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button className="p-2 rounded-lg hover:bg-white/5 cursor-pointer text-white/40 outline-none">
+                      <MoreVertical className="w-5 h-5" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent className="bg-[#0a0c10] border-white/10 text-white min-w-[180px] z-[100]">
+                    <DropdownMenuItem onClick={() => setIsCreatingGroup(true)} className="gap-3 py-3">
+                      <Plus className="w-4 h-4 text-primary" /> Initialize Cluster
+                    </DropdownMenuItem>
+                    <DropdownMenuItem asChild className="gap-3 py-3">
+                      <Link href="/settings" className="flex items-center w-full">
+                        <Settings className="w-4 h-4 text-primary" /> Node Settings
+                      </Link>
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator className="bg-white/5" />
+                    <DropdownMenuItem onClick={handleLogout} className="gap-3 py-3 text-destructive">
+                      <LogOut className="w-4 h-4" /> Sever Link
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               </div>
               <div className="relative mb-6">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
