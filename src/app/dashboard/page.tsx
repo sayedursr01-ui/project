@@ -86,7 +86,7 @@ export default function Dashboard() {
     const unsubscribe = onValue(usersRef, (snapshot) => {
       const data = snapshot.val()
       if (data) {
-        const userList = Object.values(data).filter((u: any) => u.uid !== user.uid)
+        const userList = Object.values(data).filter((u: any) => u && u.uid && u.uid !== user.uid)
         setAllUsers(userList)
       }
     })
@@ -213,15 +213,18 @@ export default function Dashboard() {
 
   const sortedUsers = useMemo(() => {
     const queryLower = searchQuery.toLowerCase();
-    return [...allUsers].sort((a, b) => {
-      const timeA = chatMetadata[a.uid]?.timestamp || 0
-      const timeB = chatMetadata[b.uid]?.timestamp || 0
-      return (timeB as number) - (timeA as number)
-    }).filter(u => {
-      const name = (u.name || "").toLowerCase();
-      const username = (u.username || "").toLowerCase();
-      return name.includes(queryLower) || username.includes(queryLower);
-    })
+    return [...allUsers]
+      .filter(u => u && u.uid) // Guarantee UID existence
+      .sort((a, b) => {
+        const timeA = chatMetadata[a.uid]?.timestamp || 0
+        const timeB = chatMetadata[b.uid]?.timestamp || 0
+        return (timeB as number) - (timeA as number)
+      })
+      .filter(u => {
+        const name = (u.name || "").toLowerCase();
+        const username = (u.username || "").toLowerCase();
+        return name.includes(queryLower) || username.includes(queryLower);
+      })
   }, [allUsers, chatMetadata, searchQuery])
 
   if (loading) {
@@ -299,14 +302,14 @@ export default function Dashboard() {
           </div>
 
           <div className="flex-1 overflow-y-auto px-2 md:px-4 py-4 space-y-1 md:space-y-2">
-            {sortedUsers.map((u) => {
+            {sortedUsers.map((u, i) => {
               const meta = chatMetadata[u.uid] || {}
               const isTyping = typingStatus[u.uid]
               const isSelected = activeChatId === u.uid
               
               return (
                 <div 
-                  key={u.uid}
+                  key={u.uid || `user-${i}`}
                   onClick={() => {
                     setActiveChatId(u.uid)
                     if (isMobile) setShowChatList(false)
@@ -441,7 +444,7 @@ export default function Dashboard() {
                 {messages.map((msg, i) => {
                   const isMe = msg.senderId === user.uid
                   return (
-                    <div key={msg.messageId || i} className={cn("flex gap-3 md:gap-4 max-w-[85%] sm:max-w-[70%]", isMe ? "flex-row-reverse ml-auto" : "")}>
+                    <div key={msg.messageId || `msg-${i}`} className={cn("flex gap-3 md:gap-4 max-w-[85%] sm:max-w-[70%]", isMe ? "flex-row-reverse ml-auto" : "")}>
                       {!isMe && (
                         <Avatar className="hidden sm:block w-8 h-8 border border-white/5 mt-auto">
                           <AvatarImage src={activeUser.profilePhoto || `https://picsum.photos/seed/${activeUser.uid}/200`} />
