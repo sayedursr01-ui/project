@@ -24,8 +24,7 @@ import {
   LogOut,
   ChevronDown,
   Loader2,
-  ArrowLeft,
-  Menu
+  ArrowLeft
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -64,7 +63,7 @@ export default function Dashboard() {
   useEffect(() => {
     if (user) {
       const userRef = ref(db, `users/${user.uid}`)
-      onValue(userRef, (snapshot) => {
+      const unsubscribe = onValue(userRef, (snapshot) => {
         setUserData(snapshot.val())
       })
       return () => off(userRef)
@@ -87,13 +86,15 @@ export default function Dashboard() {
     }
   }
 
-  if (loading || !user) {
+  if (loading) {
     return (
       <div className="h-screen bg-background flex items-center justify-center">
         <Loader2 className="w-12 h-12 text-primary animate-spin" />
       </div>
     )
   }
+
+  if (!user) return null
 
   return (
     <div className="h-screen bg-background flex p-2 md:p-4 gap-2 md:gap-4 overflow-hidden relative">
@@ -156,7 +157,7 @@ export default function Dashboard() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-white/30" />
               <Input 
                 placeholder="Search nodes..." 
-                className="bg-white/5 border-transparent pl-10 h-10 md:h-11 text-sm rounded-xl"
+                className="bg-white/5 border-transparent pl-10 h-10 md:h-11 text-sm rounded-xl text-white"
               />
             </div>
           </div>
@@ -256,14 +257,6 @@ export default function Dashboard() {
             </div>
             
             <div className="flex items-center gap-1 md:gap-2">
-              <div className="hidden lg:flex -space-x-3 mr-4">
-                 {[1,2,3].map(i => (
-                    <Avatar key={i} className="w-8 h-8 border-2 border-card ring-2 ring-white/5">
-                      <AvatarImage src={`https://picsum.photos/seed/face${i}/200`} />
-                    </Avatar>
-                 ))}
-                 <div className="w-8 h-8 rounded-full bg-white/5 border-2 border-card flex items-center justify-center text-[10px] text-white/40 font-bold">+12</div>
-              </div>
               <button className="p-2 md:p-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-white/60 transition-all border border-white/5">
                 <Phone className="w-4 h-4 md:w-5 md:h-5" />
               </button>

@@ -85,6 +85,11 @@ export default function AuthPage() {
 
     try {
       if (isLogin) {
+        if (!formData.email || !formData.password) {
+          toast({ variant: "destructive", title: "Missing Credentials", description: "Please enter your protocol address and pass-key." })
+          setLoading(false)
+          return
+        }
         await signInWithEmailAndPassword(auth, formData.email, formData.password)
         toast({ title: "Uplink Established", description: "Authentication protocol successful." })
         router.push('/dashboard')
@@ -123,7 +128,10 @@ export default function AuthPage() {
       let errorMessage = "An unexpected error occurred during the transmission."
       if (error.code === 'auth/email-already-in-use') errorMessage = "This protocol address is already registered."
       if (error.code === 'auth/invalid-email') errorMessage = "Invalid protocol address format."
-      if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password') errorMessage = "Invalid access credentials."
+      if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
+        errorMessage = "Invalid access credentials. Please verify your pass-key."
+      }
+      if (error.code === 'auth/too-many-requests') errorMessage = "Too many failed attempts. Protocol locked temporarily."
 
       toast({ variant: "destructive", title: "Protocol Error", description: errorMessage })
     } finally {
@@ -143,7 +151,6 @@ export default function AuthPage() {
       const snapshot = await get(userRef)
 
       if (!snapshot.exists()) {
-        // Create a default profile for new Google users
         const baseUsername = (user.displayName || user.email?.split('@')[0] || 'User').replace(/\s+/g, '').toLowerCase()
         const userData = {
           uid: user.uid,
@@ -157,7 +164,6 @@ export default function AuthPage() {
           createdAt: serverTimestamp()
         }
         await set(ref(db, `users/${user.uid}`), userData)
-        // Note: In a production app, we'd handle duplicate usernames here more robustly
         await set(ref(db, `usernames/${baseUsername}`), user.uid)
       }
 
@@ -236,7 +242,7 @@ export default function AuthPage() {
                       value={formData.name}
                       onChange={handleInputChange}
                       placeholder="John Doe" 
-                      className="bg-white/[0.03] border-white/5 pl-10 h-12"
+                      className="bg-white/[0.03] border-white/5 pl-10 h-12 text-white"
                     />
                   </div>
                 </div>
@@ -249,7 +255,7 @@ export default function AuthPage() {
                       value={formData.username}
                       onChange={handleInputChange}
                       placeholder="Cipher" 
-                      className="bg-white/[0.03] border-white/5 pl-10 h-12"
+                      className="bg-white/[0.03] border-white/5 pl-10 h-12 text-white"
                     />
                   </div>
                 </div>
@@ -266,7 +272,7 @@ export default function AuthPage() {
                   value={formData.email}
                   onChange={handleInputChange}
                   placeholder="name@aether.net" 
-                  className="bg-white/[0.03] border-white/5 pl-10 h-12"
+                  className="bg-white/[0.03] border-white/5 pl-10 h-12 text-white"
                 />
               </div>
             </div>
@@ -293,7 +299,7 @@ export default function AuthPage() {
                   value={formData.password}
                   onChange={handleInputChange}
                   placeholder="••••••••" 
-                  className="bg-white/[0.03] border-white/5 pl-10 h-12"
+                  className="bg-white/[0.03] border-white/5 pl-10 h-12 text-white"
                 />
               </div>
             </div>
@@ -309,7 +315,7 @@ export default function AuthPage() {
                     value={formData.confirmPassword}
                     onChange={handleInputChange}
                     placeholder="••••••••" 
-                    className="bg-white/[0.03] border-white/5 pl-10 h-12"
+                    className="bg-white/[0.03] border-white/5 pl-10 h-12 text-white"
                   />
                 </div>
               </div>
@@ -330,7 +336,10 @@ export default function AuthPage() {
             </div>
 
             <div className="grid grid-cols-2 gap-4">
-              <button type="button" className="flex items-center justify-center gap-2 h-10 rounded-lg border border-white/5 bg-white/[0.02] hover:bg-white/5 transition-colors text-xs text-white/60">
+              <button 
+                type="button" 
+                className="flex items-center justify-center gap-2 h-10 rounded-lg border border-white/5 bg-white/[0.02] hover:bg-white/5 transition-colors text-xs text-white/60"
+              >
                 <Github className="w-4 h-4" /> Github
               </button>
               <button 
