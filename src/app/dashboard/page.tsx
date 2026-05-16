@@ -343,12 +343,11 @@ export default function Dashboard() {
     }
   }, [])
 
-  // Sync Streams to Video Elements - Crucial Fix for Audio/Video Sound
+  // Sync Streams to Video Elements - Enhanced for Audio Persistence
   useEffect(() => {
     const remoteVideo = remoteVideoRef.current;
     if (remoteVideo && remoteStream) {
       remoteVideo.srcObject = remoteStream;
-      // Force play if browser policy blocks autoplay
       const playPromise = remoteVideo.play();
       if (playPromise !== undefined) {
         playPromise.catch(error => {
@@ -423,7 +422,7 @@ export default function Dashboard() {
     return () => off(userGroupsRef)
   }, [user, db])
 
-  // Call Listener and Signaling Logic - Improved for stability
+  // Call Listener and Signaling Logic
   useEffect(() => {
     if (!user || !db) return
     const callRef = ref(db, `calls/${user.uid}`)
@@ -433,7 +432,6 @@ export default function Dashboard() {
       const data = snapshot.val()
       
       if (!data) {
-        // Only cleanup if we are not in an active or initiating state
         if (callState.status !== 'idle' && callState.status !== 'calling') {
           cleanupCall()
         }
@@ -563,7 +561,6 @@ export default function Dashboard() {
     }
   }, [isLoadingMore, hasMoreMessages])
 
-  // Scroll detection for loading more
   const handleScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const target = e.currentTarget
     if (target.scrollTop === 0 && hasMoreMessages && !isLoadingMore) {
@@ -611,7 +608,12 @@ export default function Dashboard() {
       }
 
       pc.ontrack = (event) => {
-        setRemoteStream(event.streams[0])
+        if (event.streams && event.streams[0]) {
+          setRemoteStream(event.streams[0])
+        } else {
+          const inboundStream = new MediaStream([event.track])
+          setRemoteStream(inboundStream)
+        }
       }
 
       const offer = await pc.createOffer()
@@ -627,9 +629,7 @@ export default function Dashboard() {
         timestamp: serverTimestamp()
       }
 
-      // Caller writes to receiver's path to ring them
       await set(ref(db, `calls/${activeChatId}`), callData)
-      // Caller also records their own outgoing call state to prevent UI glitches
       await set(ref(db, `calls/${user.uid}`), { ...callData, status: 'calling_out', targetId: activeChatId })
 
     } catch (e) {
@@ -669,7 +669,12 @@ export default function Dashboard() {
       }
 
       pc.ontrack = (event) => {
-        setRemoteStream(event.streams[0])
+        if (event.streams && event.streams[0]) {
+          setRemoteStream(event.streams[0])
+        } else {
+          const inboundStream = new MediaStream([event.track])
+          setRemoteStream(inboundStream)
+        }
       }
 
       await pc.setRemoteDescription(new RTCSessionDescription(callData.offer))
@@ -900,17 +905,6 @@ export default function Dashboard() {
       }
       await set(newMessageRef, msgData)
       
-      if (activeChatType === 'direct') {
-        push(ref(db, `notifications/${activeChatId}`), {
-          type: 'message',
-          senderId: user.uid,
-          senderName: currentUserData?.username,
-          text: `[${type.toUpperCase()}] Received`,
-          timestamp: Date.now(),
-          readStatus: 'unread'
-        })
-      }
-
       const updates: Record<string, any> = {}
       const lastMsg = `[${type.toUpperCase()}]`
       if (activeChatType === 'direct') {
@@ -926,15 +920,6 @@ export default function Dashboard() {
             get(ref(db, `user_groups/${uid}/${activeChatId}/unreadCount`)).then(s => {
               const currentUnread = s.val() || 0
               update(ref(db, `user_groups/${uid}/${activeChatId}`), { unreadCount: currentUnread + 1 })
-            })
-            
-            push(ref(db, `notifications/${uid}`), {
-              type: 'message',
-              senderId: user.uid,
-              senderName: activeEntity.name,
-              text: `${currentUserData?.username}: [${type.toUpperCase()}]`,
-              timestamp: Date.now(),
-              readStatus: 'unread'
             })
           }
         })
@@ -972,17 +957,6 @@ export default function Dashboard() {
 
     set(newMessageRef, msgData)
 
-    if (activeChatType === 'direct') {
-      push(ref(db, `notifications/${activeChatId}`), {
-        type: 'message',
-        senderId: user.uid,
-        senderName: currentUserData?.username,
-        text: message,
-        timestamp: Date.now(),
-        readStatus: 'unread'
-      })
-    }
-
     const updates: Record<string, any> = {}
     if (activeChatType === 'direct') {
       updates[`user_chats/${user.uid}/${activeChatId}/lastMessage`] = message
@@ -997,15 +971,6 @@ export default function Dashboard() {
              const count = s.val() || 0
              update(ref(db, `user_groups/${uid}/${activeChatId}`), { unreadCount: count + 1 })
            })
-
-           push(ref(db, `notifications/${uid}`), {
-              type: 'message',
-              senderId: user.uid,
-              senderName: activeEntity.name,
-              text: `${currentUserData?.username}: ${message}`,
-              timestamp: Date.now(),
-              readStatus: 'unread'
-            })
         }
       })
     }
@@ -1089,6 +1054,20 @@ export default function Dashboard() {
         <div className="fixed top-0 left-0 right-0 z-[100] bg-destructive text-white py-1 text-center text-[10px] uppercase font-bold tracking-widest flex items-center justify-center gap-2">
           <WifiOff className="w-3 h-3" /> Node Connection Severed - Offline
         </div>
+      )}
+
+      {/* Persistent Audio Handler for Call Sound */}
+      {remoteStream && (
+        <audio 
+          ref={(el) => {
+            if (el && remoteStream) {
+              el.srcObject = remoteStream;
+              el.play().catch(e => console.error("Persistent audio play error:", e));
+            }
+          }} 
+          autoPlay 
+          className="hidden" 
+        />
       )}
 
       {/* Sidebar Nav */}
@@ -1346,10 +1325,10 @@ export default function Dashboard() {
           <GlassCard className="relative w-full max-w-4xl h-full flex flex-col items-center justify-between p-8 md:p-12 border-primary/20 shadow-[0_0_100px_rgba(var(--primary),0.1)] overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
             
-            <div className="sr-only">
+            <header className="sr-only">
                <h2>Futuristic Uplink</h2>
                <p>Secure transmission session in progress.</p>
-            </div>
+            </header>
 
             <div className="flex flex-col items-center text-center gap-6 mt-12">
               <div className="relative">
@@ -1359,9 +1338,15 @@ export default function Dashboard() {
                   <AvatarFallback className="bg-primary/10 text-4xl text-white font-bold">{callState.targetData?.username?.[0]}</AvatarFallback>
                 </Avatar>
                 
-                {/* Single persistent media element for audio/video playback */}
+                {/* Remote stream video/audio element */}
                 <video 
-                  ref={remoteVideoRef} 
+                  ref={(el) => {
+                    if (el && remoteStream) {
+                      el.srcObject = remoteStream;
+                      el.play().catch(e => console.error("Overlay audio play error:", e));
+                    }
+                    remoteVideoRef.current = el;
+                  }}
                   autoPlay 
                   playsInline 
                   className={cn(
@@ -1382,7 +1367,13 @@ export default function Dashboard() {
 
             {callState.status === 'connected' && callState.type === 'video' && (
               <div className="absolute bottom-32 right-8 w-48 h-32 rounded-2xl border-2 border-white/10 overflow-hidden shadow-2xl z-10 group cursor-move">
-                <video ref={localVideoRef} autoPlay playsInline muted className={cn("w-full h-full object-cover", callState.isCameraOff ? "opacity-0" : "opacity-100")} />
+                <video 
+                  ref={localVideoRef} 
+                  autoPlay 
+                  playsInline 
+                  muted 
+                  className={cn("w-full h-full object-cover", callState.isCameraOff ? "opacity-0" : "opacity-100")} 
+                />
                 {callState.isCameraOff && <div className="absolute inset-0 bg-black/60 flex items-center justify-center text-white/40"><VideoOff className="w-8 h-8" /></div>}
               </div>
             )}
@@ -1423,10 +1414,10 @@ export default function Dashboard() {
       {previewMedia && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-300" onClick={() => setPreviewMedia(null)}>
           <div className="relative max-w-5xl w-full h-full flex items-center justify-center" onClick={e => e.stopPropagation()}>
-            <div className="sr-only">
+            <header className="sr-only">
                <h2>Media Node Preview</h2>
                <p>Full scale transmission data.</p>
-            </div>
+            </header>
             {previewMedia.type === 'image' ? (
               <img src={previewMedia.data} className="max-w-full max-h-full object-contain rounded-xl shadow-2xl" alt="Preview" />
             ) : (
