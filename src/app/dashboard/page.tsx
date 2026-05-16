@@ -88,6 +88,7 @@ const RTC_CONFIG = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun2.l.google.com:19302' },
   ],
 }
 
@@ -357,43 +358,6 @@ export default function Dashboard() {
     }
   }, [user, db])
 
-  // Notification Listener
-  useEffect(() => {
-    if (!user || !db) return
-
-    const notificationsRef = query(ref(db, `notifications/${user.uid}`), limitToLast(1))
-    const unsubscribe = onChildAdded(notificationsRef, (snapshot) => {
-      const notification = snapshot.val()
-      if (!notification || notification.readStatus === 'read') return
-      
-      if (Date.now() - notification.timestamp > 10000) return
-
-      const allowBrowser = userSettings?.notifications?.browser !== false
-      const allowSounds = userSettings?.notifications?.sounds !== false
-
-      if (notificationPermission === 'granted' && document.hidden && allowBrowser) {
-        new Notification(`Aether: ${notification.senderName || 'Transmission'}`, {
-          body: notification.text,
-          icon: '/favicon.ico'
-        })
-      }
-
-      if (allowSounds) {
-        if (notification.type === 'message') {
-          messageAudioRef.current?.play().catch(() => {})
-        } else {
-          notificationAudioRef.current?.play().catch(() => {})
-        }
-      }
-
-      setTimeout(() => {
-        update(ref(db, `notifications/${user.uid}/${snapshot.key}`), { readStatus: 'read' })
-      }, 5000)
-    })
-
-    return () => off(notificationsRef)
-  }, [user, db, notificationPermission, userSettings])
-
   // All Users & DM Meta Fetch
   useEffect(() => {
     if (!user) return
@@ -435,7 +399,7 @@ export default function Dashboard() {
     return () => off(userGroupsRef)
   }, [user, db])
 
-  // Call Listener
+  // Call Listener and Signaling Logic
   useEffect(() => {
     if (!user || !db) return
     const callRef = ref(db, `calls/${user.uid}`)
@@ -448,7 +412,8 @@ export default function Dashboard() {
         return
       }
 
-      if (data.status === 'calling' && data.callerId !== user.uid) {
+      // Handle Incoming Call (Receiver Side)
+      if (data.status === 'calling' && data.callerId !== user.uid && callState.status === 'idle') {
         const caller = allUsers.find(u => u.uid === data.callerId)
         setCallState(prev => ({
           ...prev,
@@ -458,15 +423,20 @@ export default function Dashboard() {
           targetData: caller || { username: data.callerName, profilePhoto: data.callerPhoto }
         }))
         if (userSettings?.notifications?.sounds !== false) callAudioRef.current?.play().catch(() => {})
-      } else if (data.status === 'accepted' && data.callerId === user.uid) {
+      } 
+      // Handle Answer (Caller Side)
+      else if (data.status === 'accepted' && data.callerId === user.uid) {
         if (data.answer && peerConnectionRef.current && peerConnectionRef.current.signalingState === 'have-local-offer') {
           try {
             await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(data.answer))
             setCallState(prev => ({ ...prev, status: 'connected' }))
             startCallTimer()
-          } catch (e) { console.error(e) }
+          } catch (e) { 
+            console.error("Signaling error:", e) 
+          }
         }
-      } else if (data.status === 'ended') {
+      } 
+      else if (data.status === 'ended') {
         cleanupCall()
       }
     })
@@ -476,8 +446,12 @@ export default function Dashboard() {
       if (data && peerConnectionRef.current && peerConnectionRef.current.remoteDescription) {
         Object.values(data).forEach(async (candidate: any) => {
           try {
-            await peerConnectionRef.current?.addIceCandidate(new RTCIceCandidate(candidate))
-          } catch (e) { console.error(e) }
+            if (peerConnectionRef.current?.remoteDescription) {
+              await peerConnectionRef.current.addIceCandidate(new RTCIceCandidate(candidate))
+            }
+          } catch (e) { 
+            console.error("ICE candidate error:", e) 
+          }
         })
         remove(candidatesRef)
       }
@@ -574,7 +548,7 @@ export default function Dashboard() {
     } catch (e) { console.error(e) }
   }
 
-  // Calling Logic
+  // Audio/Video Calling Logic
   const initiateCall = async (type: 'audio' | 'video') => {
     if (!user || !activeChatId || activeChatType !== 'direct' || !activeEntity) return
     
@@ -592,7 +566,7 @@ export default function Dashboard() {
         video: type === 'video' 
       })
       localStreamRef.current = stream
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream
+      if (localVideoRef.current && type === 'video') localVideoRef.current.srcObject = stream
 
       const pc = new RTCPeerConnection(RTC_CONFIG)
       peerConnectionRef.current = pc
@@ -607,7 +581,12 @@ export default function Dashboard() {
 
       pc.ontrack = (event) => {
         remoteStreamRef.current = event.streams[0]
-        if (remoteVideoRef.current) remoteVideoRef.current.srcObject = event.streams[0]
+        if (remoteVideoRef.current && type === 'video') {
+          remoteVideoRef.current.srcObject = event.streams[0]
+        } else if (remoteVideoRef.current) {
+          // Fallback for audio calls to use a video element for stream sink
+          remoteVideoRef.current.srcObject = event.streams[0]
+        }
       }
 
       const offer = await pc.createOffer()
@@ -627,7 +606,7 @@ export default function Dashboard() {
       await set(ref(db, `calls/${user.uid}`), { ...callData, status: 'calling_out' })
 
     } catch (e) {
-      console.error(e)
+      console.error("Media error:", e)
       toast({ variant: "destructive", title: "Media Access Denied", description: "Protocol requires camera/mic permissions." })
       setCallState(prev => ({ ...prev, status: 'idle' }))
     }
@@ -647,7 +626,7 @@ export default function Dashboard() {
         video: callData.type === 'video' 
       })
       localStreamRef.current = stream
-      if (localVideoRef.current) localVideoRef.current.srcObject = stream
+      if (localVideoRef.current && callData.type === 'video') localVideoRef.current.srcObject = stream
 
       const pc = new RTCPeerConnection(RTC_CONFIG)
       peerConnectionRef.current = pc
@@ -681,7 +660,7 @@ export default function Dashboard() {
       startCallTimer()
 
     } catch (e) {
-      console.error(e)
+      console.error("Accept error:", e)
       rejectCall()
     }
   }
@@ -689,21 +668,25 @@ export default function Dashboard() {
   const rejectCall = async () => {
     if (!user || !callState.targetId) return
     callAudioRef.current?.pause()
-    const callSnap = await get(ref(db, `calls/${user.uid}`))
-    const data = callSnap.val()
-    if (data) {
-      const targetId = data.callerId === user.uid ? data.receiverId : data.callerId
-      await remove(ref(db, `calls/${user.uid}`))
-      if (targetId) await remove(ref(db, `calls/${targetId}`))
-    }
+    try {
+      const callSnap = await get(ref(db, `calls/${user.uid}`))
+      const data = callSnap.val()
+      if (data) {
+        const targetId = data.callerId === user.uid ? data.receiverId : data.callerId
+        await remove(ref(db, `calls/${user.uid}`))
+        if (targetId) await remove(ref(db, `calls/${targetId}`))
+      }
+    } catch (e) { console.error(e) }
     cleanupCall()
   }
 
   const endCall = async () => {
     if (!user || !callState.targetId) return
     callAudioRef.current?.pause()
-    await remove(ref(db, `calls/${user.uid}`))
-    await remove(ref(db, `calls/${callState.targetId}`))
+    try {
+      await remove(ref(db, `calls/${user.uid}`))
+      await remove(ref(db, `calls/${callState.targetId}`))
+    } catch (e) { console.error(e) }
     cleanupCall()
   }
 
@@ -870,7 +853,6 @@ export default function Dashboard() {
     if (!user || !activeChatId) return
     setIsUploading(true); setUploadProgress(20)
     try {
-      // Basic size validation
       if (file.size > 10 * 1024 * 1024) {
         toast({ variant: "destructive", title: "Transmission Overload", description: "Media exceeds 10MB uplink capacity." })
         return
@@ -958,7 +940,6 @@ export default function Dashboard() {
       msgData.replyToSender = replyingTo.senderName || 'Node'
     }
 
-    // Detect first URL for link preview
     const urlRegex = /(https?:\/\/[^\s]+)/g;
     const urls = message.match(urlRegex);
     const firstUrl = urls?.[0];
@@ -1005,7 +986,6 @@ export default function Dashboard() {
     update(ref(db), updates)
     setMessage(''); setReplyingTo(null); handleTyping(false)
 
-    // Async fetch link metadata
     if (firstUrl) {
       try {
         const metadata = await getLinkMetadata({ url: firstUrl });
@@ -1350,6 +1330,11 @@ export default function Dashboard() {
                 {callState.status === 'connected' && callState.type === 'video' && (
                   <div className="absolute inset-0 rounded-full overflow-hidden border-2 border-white/10">
                     <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
+                  </div>
+                )}
+                {callState.status === 'connected' && callState.type === 'audio' && (
+                  <div className="hidden">
+                    <video ref={remoteVideoRef} autoPlay playsInline />
                   </div>
                 )}
               </div>
