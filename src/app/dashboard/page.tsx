@@ -407,45 +407,54 @@ export default function Dashboard() {
 
     const unsubscribeCall = onValue(callRef, async (snapshot) => {
       const data = snapshot.val()
+      
+      // If no data and we aren't already idle, it means call was cancelled/rejected
       if (!data) {
         if (callState.status !== 'idle') cleanupCall()
         return
       }
 
-      // Handle Incoming Call (Receiver Side)
-      if (data.status === 'calling' && data.callerId !== user.uid && callState.status === 'idle') {
-        const caller = allUsers.find(u => u.uid === data.callerId)
-        setCallState(prev => ({
-          ...prev,
-          status: 'ringing',
-          type: data.type,
-          targetId: data.callerId,
-          targetData: caller || { username: data.callerName, profilePhoto: data.callerPhoto }
-        }))
-        if (userSettings?.notifications?.sounds !== false) callAudioRef.current?.play().catch(() => {})
-      } 
-      // Handle Answer (Caller Side)
-      else if (data.status === 'accepted' && data.callerId === user.uid) {
-        if (data.answer && peerConnectionRef.current && peerConnectionRef.current.signalingState === 'have-local-offer') {
+      // 1. Handle Outgoing Call Answer (Caller Side)
+      if (data.status === 'accepted' && data.answer && peerConnectionRef.current) {
+        if (peerConnectionRef.current.signalingState === 'have-local-offer') {
           try {
             await peerConnectionRef.current.setRemoteDescription(new RTCSessionDescription(data.answer))
             setCallState(prev => ({ ...prev, status: 'connected' }))
             startCallTimer()
           } catch (e) { 
-            console.error("Signaling error:", e) 
+            console.error("Signaling answer error:", e) 
           }
         }
       } 
+      // 2. Handle Incoming Call (Receiver Side)
+      else if (data.status === 'calling' && data.callerId !== user.uid && callState.status === 'idle') {
+        const caller = allUsers.find(u => u.uid === data.callerId)
+        setCallState({
+          status: 'ringing',
+          type: data.type,
+          targetId: data.callerId,
+          targetData: caller || { username: data.callerName, profilePhoto: data.callerPhoto },
+          isMuted: false,
+          isCameraOff: false,
+          duration: 0
+        })
+        if (userSettings?.notifications?.sounds !== false) {
+          callAudioRef.current?.play().catch(() => {})
+        }
+      } 
+      // 3. Handle Ended Call
       else if (data.status === 'ended') {
         cleanupCall()
       }
     })
 
+    // ICE Candidate Synchronization
     const unsubscribeCandidates = onValue(candidatesRef, (snapshot) => {
       const data = snapshot.val()
-      if (data && peerConnectionRef.current && peerConnectionRef.current.remoteDescription) {
+      if (data && peerConnectionRef.current) {
         Object.values(data).forEach(async (candidate: any) => {
           try {
+            // Only add candidate if we have a remote description
             if (peerConnectionRef.current?.remoteDescription) {
               await peerConnectionRef.current.addIceCandidate(new RTCIceCandidate(candidate))
             }
@@ -552,13 +561,15 @@ export default function Dashboard() {
   const initiateCall = async (type: 'audio' | 'video') => {
     if (!user || !activeChatId || activeChatType !== 'direct' || !activeEntity) return
     
-    setCallState(prev => ({
-      ...prev,
+    setCallState({
       status: 'calling',
       type,
       targetId: activeChatId,
-      targetData: activeEntity
-    }))
+      targetData: activeEntity,
+      isMuted: false,
+      isCameraOff: false,
+      duration: 0
+    })
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ 
@@ -581,10 +592,7 @@ export default function Dashboard() {
 
       pc.ontrack = (event) => {
         remoteStreamRef.current = event.streams[0]
-        if (remoteVideoRef.current && type === 'video') {
-          remoteVideoRef.current.srcObject = event.streams[0]
-        } else if (remoteVideoRef.current) {
-          // Fallback for audio calls to use a video element for stream sink
+        if (remoteVideoRef.current) {
           remoteVideoRef.current.srcObject = event.streams[0]
         }
       }
@@ -602,8 +610,10 @@ export default function Dashboard() {
         timestamp: serverTimestamp()
       }
 
+      // Signal receiver
       await set(ref(db, `calls/${activeChatId}`), callData)
-      await set(ref(db, `calls/${user.uid}`), { ...callData, status: 'calling_out' })
+      // Track self as 'calling_out' to keep UI active
+      await set(ref(db, `calls/${user.uid}`), { ...callData, status: 'calling_out', targetId: activeChatId })
 
     } catch (e) {
       console.error("Media error:", e)
@@ -613,9 +623,12 @@ export default function Dashboard() {
   }
 
   const acceptCall = async () => {
-    if (!user || !callState.targetId || !db) return
+    if (!user || !db || callState.status !== 'ringing') return
     callAudioRef.current?.pause()
     
+    const callerId = callState.targetId
+    if (!callerId) return
+
     try {
       const callSnap = await get(ref(db, `calls/${user.uid}`))
       const callData = callSnap.val()
@@ -635,7 +648,7 @@ export default function Dashboard() {
 
       pc.onicecandidate = (event) => {
         if (event.candidate) {
-          push(ref(db, `call_candidates/${callData.callerId}`), event.candidate.toJSON())
+          push(ref(db, `call_candidates/${callerId}`), event.candidate.toJSON())
         }
       }
 
@@ -648,13 +661,15 @@ export default function Dashboard() {
       const answer = await pc.createAnswer()
       await pc.setLocalDescription(answer)
 
-      const updateData = {
+      const answerData = {
         status: 'accepted',
         answer: { sdp: answer.sdp, type: answer.type }
       }
 
-      await update(ref(db, `calls/${user.uid}`), updateData)
-      await update(ref(db, `calls/${callData.callerId}`), updateData)
+      // Signal caller
+      await update(ref(db, `calls/${callerId}`), answerData)
+      // Update self status
+      await update(ref(db, `calls/${user.uid}`), answerData)
       
       setCallState(prev => ({ ...prev, status: 'connected' }))
       startCallTimer()
@@ -669,13 +684,9 @@ export default function Dashboard() {
     if (!user || !callState.targetId) return
     callAudioRef.current?.pause()
     try {
-      const callSnap = await get(ref(db, `calls/${user.uid}`))
-      const data = callSnap.val()
-      if (data) {
-        const targetId = data.callerId === user.uid ? data.receiverId : data.callerId
-        await remove(ref(db, `calls/${user.uid}`))
-        if (targetId) await remove(ref(db, `calls/${targetId}`))
-      }
+      const targetId = callState.targetId
+      await remove(ref(db, `calls/${user.uid}`))
+      await remove(ref(db, `calls/${targetId}`))
     } catch (e) { console.error(e) }
     cleanupCall()
   }
@@ -684,8 +695,13 @@ export default function Dashboard() {
     if (!user || !callState.targetId) return
     callAudioRef.current?.pause()
     try {
-      await remove(ref(db, `calls/${user.uid}`))
-      await remove(ref(db, `calls/${callState.targetId}`))
+      const targetId = callState.targetId
+      await update(ref(db, `calls/${user.uid}`), { status: 'ended' })
+      await update(ref(db, `calls/${targetId}`), { status: 'ended' })
+      setTimeout(() => {
+        remove(ref(db, `calls/${user.uid}`))
+        remove(ref(db, `calls/${targetId}`))
+      }, 1000)
     } catch (e) { console.error(e) }
     cleanupCall()
   }
