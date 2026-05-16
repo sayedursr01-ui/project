@@ -77,7 +77,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Progress } from "@/components/ui/progress"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -317,11 +317,15 @@ export default function Dashboard() {
   useEffect(() => {
     const handleOnline = () => setIsOnline(true)
     const handleOffline = () => setIsOnline(false)
-    window.addEventListener('online', handleOnline)
-    window.addEventListener('offline', handleOffline)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnline)
+      window.addEventListener('offline', handleOffline)
+    }
     return () => {
-      window.removeEventListener('online', handleOnline)
-      window.removeEventListener('offline', handleOffline)
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnline)
+        window.removeEventListener('offline', handleOffline)
+      }
     }
   }, [])
 
@@ -408,9 +412,12 @@ export default function Dashboard() {
     const unsubscribeCall = onValue(callRef, async (snapshot) => {
       const data = snapshot.val()
       
-      // If no data and we aren't already idle, it means call was cancelled/rejected
+      // If no data and we are in a transitory or active state, handle cleanup
       if (!data) {
-        if (callState.status !== 'idle') cleanupCall()
+        // If we were connected or ringing, the other side likely hung up or canceled
+        if (callState.status !== 'idle' && callState.status !== 'calling') {
+          cleanupCall()
+        }
         return
       }
 
@@ -454,7 +461,7 @@ export default function Dashboard() {
       if (data && peerConnectionRef.current) {
         Object.values(data).forEach(async (candidate: any) => {
           try {
-            // Only add candidate if we have a remote description
+            // Defer candidate processing until remote description exists
             if (peerConnectionRef.current?.remoteDescription) {
               await peerConnectionRef.current.addIceCandidate(new RTCIceCandidate(candidate))
             }
@@ -612,7 +619,7 @@ export default function Dashboard() {
 
       // Signal receiver
       await set(ref(db, `calls/${activeChatId}`), callData)
-      // Track self as 'calling_out' to keep UI active
+      // Track self as 'calling_out' to keep UI active and prevent cleanup in listener
       await set(ref(db, `calls/${user.uid}`), { ...callData, status: 'calling_out', targetId: activeChatId })
 
     } catch (e) {
@@ -909,7 +916,7 @@ export default function Dashboard() {
         updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
         updates[`user_chats/${activeChatId}/${user.uid}/timestamp`] = timestamp
       } else if (activeEntity) {
-        Object.keys(activeEntity.members || {}).forEach(uid => {
+        Object.keys(activeEntity?.members || {}).forEach(uid => {
           updates[`user_groups/${uid}/${activeChatId}/lastMessage`] = lastMsg
           updates[`user_groups/${uid}/${activeChatId}/timestamp`] = timestamp
           if (uid !== user.uid) {
@@ -979,7 +986,7 @@ export default function Dashboard() {
       updates[`user_chats/${activeChatId}/${user.uid}/lastMessage`] = message
       updates[`user_chats/${user.uid}/${activeChatId}/timestamp`] = timestamp
     } else if (activeEntity) {
-      Object.keys(activeEntity.members || {}).forEach(uid => {
+      Object.keys(activeEntity?.members || {}).forEach(uid => {
         updates[`user_groups/${uid}/${activeChatId}/lastMessage`] = message
         updates[`user_groups/${uid}/${activeChatId}/timestamp`] = timestamp
         if (uid !== user.uid) {
@@ -1031,7 +1038,7 @@ export default function Dashboard() {
       case 'reply': setReplyingTo(msg); break
       case 'edit': if (msg.senderId === user.uid && !msg.media) { setEditingMessage(msg); setMessage(msg.text); } break
       case 'delete_everyone': update(ref(db, `${messagesPath}/${msg.messageId}`), { text: "Transmission Redacted", deleted: true, media: null, linkPreview: null }); break
-      case 'copy': navigator.clipboard.writeText(msg.text); toast({ title: "Copied" }); break
+      case 'copy': if (typeof window !== 'undefined') { navigator.clipboard.writeText(msg.text); toast({ title: "Copied" }); } break
     }
     setActiveMenuId(null)
   }
@@ -1338,7 +1345,7 @@ export default function Dashboard() {
             
             <div className="flex flex-col items-center text-center gap-6 mt-12">
               <div className="relative">
-                <div className={cn("absolute inset-0 bg-primary/30 rounded-full blur-3xl", callState.status === 'ringing' ? "animate-pulse" : "")} />
+                <div className={cn("absolute inset-0 bg-primary/30 rounded-full blur-3xl", (callState.status === 'ringing' || callState.status === 'calling') ? "animate-pulse" : "")} />
                 <Avatar className="w-40 h-40 border-4 border-primary/20 shadow-2xl">
                   <AvatarImage src={callState.targetData?.profilePhoto} />
                   <AvatarFallback className="bg-primary/10 text-4xl text-white font-bold">{callState.targetData?.username?.[0]}</AvatarFallback>
