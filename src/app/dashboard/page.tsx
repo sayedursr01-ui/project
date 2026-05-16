@@ -59,7 +59,7 @@ import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { useFirebase, useUser } from '@/firebase'
 import { signOut } from 'firebase/auth'
-import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast, remove, get, onChildAdded } from 'firebase/database'
+import { ref, onValue, off, push, set, serverTimestamp, update, query, limitToLast, remove, get } from 'firebase/database'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -75,7 +75,6 @@ import {
   DropdownMenuTrigger,
   DropdownMenuSeparator
 } from "@/components/ui/dropdown-menu"
-import { Progress } from "@/components/ui/progress"
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -300,8 +299,8 @@ export default function Dashboard() {
   })
 
   const peerConnectionRef = useRef<RTCPeerConnection | null>(null)
-  const localStreamRef = useRef<MediaStream | null>(null)
-  const remoteStreamRef = useRef<MediaStream | null>(null)
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null)
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
   const localVideoRef = useRef<HTMLVideoElement | null>(null)
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null)
   const callIntervalRef = useRef<NodeJS.Timeout | null>(null)
@@ -343,6 +342,19 @@ export default function Dashboard() {
       notificationAudioRef.current = new Audio(SOUNDS.notification)
     }
   }, [])
+
+  // Sync Streams to Video Elements
+  useEffect(() => {
+    if (localVideoRef.current && localStream) {
+      localVideoRef.current.srcObject = localStream
+    }
+  }, [localStream, callState.status])
+
+  useEffect(() => {
+    if (remoteVideoRef.current && remoteStream) {
+      remoteVideoRef.current.srcObject = remoteStream
+    }
+  }, [remoteStream, callState.status])
 
   useEffect(() => {
     if (!loading && !user) router.push('/auth')
@@ -412,16 +424,13 @@ export default function Dashboard() {
     const unsubscribeCall = onValue(callRef, async (snapshot) => {
       const data = snapshot.val()
       
-      // If no data and we are in a transitory or active state, handle cleanup
       if (!data) {
-        // If we were connected or ringing, the other side likely hung up or canceled
         if (callState.status !== 'idle' && callState.status !== 'calling') {
           cleanupCall()
         }
         return
       }
 
-      // 1. Handle Outgoing Call Answer (Caller Side)
       if (data.status === 'accepted' && data.answer && peerConnectionRef.current) {
         if (peerConnectionRef.current.signalingState === 'have-local-offer') {
           try {
@@ -433,7 +442,6 @@ export default function Dashboard() {
           }
         }
       } 
-      // 2. Handle Incoming Call (Receiver Side)
       else if (data.status === 'calling' && data.callerId !== user.uid && callState.status === 'idle') {
         const caller = allUsers.find(u => u.uid === data.callerId)
         setCallState({
@@ -449,19 +457,16 @@ export default function Dashboard() {
           callAudioRef.current?.play().catch(() => {})
         }
       } 
-      // 3. Handle Ended Call
       else if (data.status === 'ended') {
         cleanupCall()
       }
     })
 
-    // ICE Candidate Synchronization
     const unsubscribeCandidates = onValue(candidatesRef, (snapshot) => {
       const data = snapshot.val()
       if (data && peerConnectionRef.current) {
         Object.values(data).forEach(async (candidate: any) => {
           try {
-            // Defer candidate processing until remote description exists
             if (peerConnectionRef.current?.remoteDescription) {
               await peerConnectionRef.current.addIceCandidate(new RTCIceCandidate(candidate))
             }
@@ -583,8 +588,7 @@ export default function Dashboard() {
         audio: true, 
         video: type === 'video' 
       })
-      localStreamRef.current = stream
-      if (localVideoRef.current && type === 'video') localVideoRef.current.srcObject = stream
+      setLocalStream(stream)
 
       const pc = new RTCPeerConnection(RTC_CONFIG)
       peerConnectionRef.current = pc
@@ -598,10 +602,7 @@ export default function Dashboard() {
       }
 
       pc.ontrack = (event) => {
-        remoteStreamRef.current = event.streams[0]
-        if (remoteVideoRef.current) {
-          remoteVideoRef.current.srcObject = event.streams[0]
-        }
+        setRemoteStream(event.streams[0])
       }
 
       const offer = await pc.createOffer()
@@ -617,9 +618,7 @@ export default function Dashboard() {
         timestamp: serverTimestamp()
       }
 
-      // Signal receiver
       await set(ref(db, `calls/${activeChatId}`), callData)
-      // Track self as 'calling_out' to keep UI active and prevent cleanup in listener
       await set(ref(db, `calls/${user.uid}`), { ...callData, status: 'calling_out', targetId: activeChatId })
 
     } catch (e) {
@@ -645,8 +644,7 @@ export default function Dashboard() {
         audio: true, 
         video: callData.type === 'video' 
       })
-      localStreamRef.current = stream
-      if (localVideoRef.current && callData.type === 'video') localVideoRef.current.srcObject = stream
+      setLocalStream(stream)
 
       const pc = new RTCPeerConnection(RTC_CONFIG)
       peerConnectionRef.current = pc
@@ -660,8 +658,7 @@ export default function Dashboard() {
       }
 
       pc.ontrack = (event) => {
-        remoteStreamRef.current = event.streams[0]
-        if (remoteVideoRef.current) remoteVideoRef.current.srcObject = event.streams[0]
+        setRemoteStream(event.streams[0])
       }
 
       await pc.setRemoteDescription(new RTCSessionDescription(callData.offer))
@@ -673,9 +670,7 @@ export default function Dashboard() {
         answer: { sdp: answer.sdp, type: answer.type }
       }
 
-      // Signal caller
       await update(ref(db, `calls/${callerId}`), answerData)
-      // Update self status
       await update(ref(db, `calls/${user.uid}`), answerData)
       
       setCallState(prev => ({ ...prev, status: 'connected' }))
@@ -719,12 +714,12 @@ export default function Dashboard() {
       peerConnectionRef.current.close()
       peerConnectionRef.current = null
     }
-    if (localStreamRef.current) {
-      localStreamRef.current.getTracks().forEach(t => t.stop())
-      localStreamRef.current = null
+    if (localStream) {
+      localStream.getTracks().forEach(t => t.stop())
+      setLocalStream(null)
     }
     if (callIntervalRef.current) clearInterval(callIntervalRef.current)
-    remoteStreamRef.current = null
+    setRemoteStream(null)
     setCallState({
       status: 'idle',
       type: 'audio',
@@ -737,8 +732,8 @@ export default function Dashboard() {
   }
 
   const toggleMute = () => {
-    if (localStreamRef.current) {
-      const audioTrack = localStreamRef.current.getAudioTracks()[0]
+    if (localStream) {
+      const audioTrack = localStream.getAudioTracks()[0]
       if (audioTrack) {
         audioTrack.enabled = !audioTrack.enabled
         setCallState(prev => ({ ...prev, isMuted: !audioTrack.enabled }))
@@ -747,8 +742,8 @@ export default function Dashboard() {
   }
 
   const toggleCamera = () => {
-    if (localStreamRef.current) {
-      const videoTrack = localStreamRef.current.getVideoTracks()[0]
+    if (localStream) {
+      const videoTrack = localStream.getVideoTracks()[0]
       if (videoTrack) {
         videoTrack.enabled = !videoTrack.enabled
         setCallState(prev => ({ ...prev, isCameraOff: !videoTrack.enabled }))
@@ -756,7 +751,6 @@ export default function Dashboard() {
     }
   }
 
-  // Cluster Creation
   const handleCreateGroup = async () => {
     if (!newGroupData.name.trim() || !user) return
     const groupId = `group_${Date.now()}`
@@ -799,7 +793,6 @@ export default function Dashboard() {
     }
   }
 
-  // Group Admin Actions
   const handleGroupAction = async (action: 'kick' | 'promote' | 'leave' | 'delete', targetUid?: string) => {
     if (!activeChatId || !user) return
     const group = activeEntity
@@ -828,7 +821,6 @@ export default function Dashboard() {
     } catch (e) { console.error(e) }
   }
 
-  // Voice/Media Logic
   const startRecording = async () => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
@@ -1350,12 +1342,12 @@ export default function Dashboard() {
                   <AvatarImage src={callState.targetData?.profilePhoto} />
                   <AvatarFallback className="bg-primary/10 text-4xl text-white font-bold">{callState.targetData?.username?.[0]}</AvatarFallback>
                 </Avatar>
-                {callState.status === 'connected' && callState.type === 'video' && (
-                  <div className="absolute inset-0 rounded-full overflow-hidden border-2 border-white/10">
-                    <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
-                  </div>
-                )}
-                {callState.status === 'connected' && callState.type === 'audio' && (
+                
+                {/* Persistent Media Handlers for Audio/Video Tracks */}
+                <div className={cn("absolute inset-0 rounded-full overflow-hidden border-2 border-white/10", (callState.status === 'connected' && callState.type === 'video') ? "block" : "hidden")}>
+                  <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
+                </div>
+                {(callState.status !== 'idle' && callState.type === 'audio') && (
                   <div className="hidden">
                     <video ref={remoteVideoRef} autoPlay playsInline />
                   </div>
