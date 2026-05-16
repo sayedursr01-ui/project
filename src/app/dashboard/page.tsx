@@ -343,26 +343,6 @@ export default function Dashboard() {
     }
   }, [])
 
-  // Sync Streams to Video Elements - Enhanced for Audio Persistence
-  useEffect(() => {
-    const remoteVideo = remoteVideoRef.current;
-    if (remoteVideo && remoteStream) {
-      remoteVideo.srcObject = remoteStream;
-      const playPromise = remoteVideo.play();
-      if (playPromise !== undefined) {
-        playPromise.catch(error => {
-          console.error("Audio playback error:", error);
-        });
-      }
-    }
-  }, [remoteStream, callState.status]);
-
-  useEffect(() => {
-    if (localVideoRef.current && localStream) {
-      localVideoRef.current.srcObject = localStream;
-    }
-  }, [localStream, callState.status]);
-
   useEffect(() => {
     if (!loading && !user) router.push('/auth')
   }, [user, loading, router])
@@ -432,7 +412,7 @@ export default function Dashboard() {
       const data = snapshot.val()
       
       if (!data) {
-        if (callState.status !== 'idle' && callState.status !== 'calling') {
+        if (callState.status !== 'idle' && callState.status !== 'calling' && callState.status !== 'calling_out') {
           cleanupCall()
         }
         return
@@ -1056,13 +1036,18 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Persistent Audio Handler for Call Sound */}
+      {/* Persistent Audio Handler for Call Sound - Root DOM Level */}
       {remoteStream && (
         <audio 
           ref={(el) => {
             if (el && remoteStream) {
               el.srcObject = remoteStream;
-              el.play().catch(e => console.error("Persistent audio play error:", e));
+              const playPromise = el.play();
+              if (playPromise !== undefined) {
+                playPromise.catch(e => {
+                  console.error("Persistent audio play error:", e);
+                });
+              }
             }
           }} 
           autoPlay 
@@ -1325,9 +1310,9 @@ export default function Dashboard() {
           <GlassCard className="relative w-full max-w-4xl h-full flex flex-col items-center justify-between p-8 md:p-12 border-primary/20 shadow-[0_0_100px_rgba(var(--primary),0.1)] overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
             
-            <header className="sr-only">
-               <h2>Futuristic Uplink</h2>
-               <p>Secure transmission session in progress.</p>
+            <header className="flex flex-col items-center gap-2">
+               <h2 className="text-sm font-headline font-bold text-primary tracking-[0.4em] uppercase">Futuristic Uplink</h2>
+               <div className="h-0.5 w-12 bg-primary/40 rounded-full" />
             </header>
 
             <div className="flex flex-col items-center text-center gap-6 mt-12">
@@ -1338,19 +1323,19 @@ export default function Dashboard() {
                   <AvatarFallback className="bg-primary/10 text-4xl text-white font-bold">{callState.targetData?.username?.[0]}</AvatarFallback>
                 </Avatar>
                 
-                {/* Remote stream video/audio element */}
+                {/* Overlay Media Handler */}
                 <video 
                   ref={(el) => {
                     if (el && remoteStream) {
                       el.srcObject = remoteStream;
-                      el.play().catch(e => console.error("Overlay audio play error:", e));
+                      el.play().catch(e => console.error("Overlay media play error:", e));
                     }
                     remoteVideoRef.current = el;
                   }}
                   autoPlay 
                   playsInline 
                   className={cn(
-                    "absolute inset-0 rounded-full overflow-hidden border-2 border-white/10 w-full h-full object-cover",
+                    "absolute inset-0 rounded-full overflow-hidden border-2 border-white/10 w-full h-full object-cover transition-opacity duration-500",
                     (callState.status === 'connected' && callState.type === 'video') ? "opacity-100" : "opacity-0 pointer-events-none"
                   )} 
                 />
@@ -1415,8 +1400,7 @@ export default function Dashboard() {
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-300" onClick={() => setPreviewMedia(null)}>
           <div className="relative max-w-5xl w-full h-full flex items-center justify-center" onClick={e => e.stopPropagation()}>
             <header className="sr-only">
-               <h2>Media Node Preview</h2>
-               <p>Full scale transmission data.</p>
+               <h2 className="text-sm font-headline font-bold text-primary tracking-[0.4em] uppercase">Media Node Preview</h2>
             </header>
             {previewMedia.type === 'image' ? (
               <img src={previewMedia.data} className="max-w-full max-h-full object-contain rounded-xl shadow-2xl" alt="Preview" />
