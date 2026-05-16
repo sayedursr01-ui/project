@@ -105,7 +105,7 @@ function FuturisticAudioPlayer({ src, name }: { src: string, name?: string }) {
 
   const togglePlay = () => {
     if (audioRef.current) {
-      if (isPlaying) {
+      if (!isPlaying) {
         audioRef.current.play()
       } else {
         audioRef.current.pause()
@@ -159,7 +159,7 @@ function FuturisticAudioPlayer({ src, name }: { src: string, name?: string }) {
           <div className="relative h-1.5 bg-white/5 rounded-full overflow-hidden">
             <div 
               className="absolute inset-y-0 left-0 bg-primary neon-glow-purple transition-all duration-100"
-              style={{ width: `${(currentTime / duration) * 100}%` }}
+              style={{ width: `${(currentTime / (duration || 1)) * 100}%` }}
             />
           </div>
         </div>
@@ -1182,42 +1182,39 @@ export default function Dashboard() {
                         {!isMe && activeChatType === 'group' && <span className="text-[10px] font-bold text-primary/60 ml-1">{msg.senderName}</span>}
                         {msg.replyToId && <div className="px-3 py-1.5 bg-white/5 border-l-2 border-primary/40 rounded-t-xl text-[10px] text-white/40 mb-[-8px] max-w-full truncate"><span className="font-bold text-primary/60 block mb-0.5">{msg.replyToSender}</span>{msg.replyToText}</div>}
                         
-                        <div className="relative group/actions">
-                          <DropdownMenu open={activeMenuId === msg.messageId} onOpenChange={(open) => setActiveMenuId(open ? msg.messageId : null)}>
-                            <DropdownMenuTrigger asChild>
-                              <div 
-                                onContextMenu={(e) => {
-                                  e.preventDefault()
-                                  setActiveMenuId(msg.messageId)
-                                }}
-                                className={cn(
-                                  "p-4 text-sm shadow-xl backdrop-blur-md rounded-2xl cursor-pointer hover:scale-[1.02] transition-all flex flex-col gap-2 relative",
-                                  isMe ? "bg-primary/20 border border-primary/20 text-white rounded-br-none" : "bg-white/5 border border-white/5 text-white/80 rounded-bl-none"
-                                )}
-                              >
-                                {msg.media ? renderMedia(msg.media) : <span>{msg.text}</span>}
-                                {msg.edited && <span className="text-[8px] opacity-30 italic">(edited)</span>}
-                              </div>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent className="bg-[#0a0c10] border-white/10 text-white min-w-[140px] z-[100]">
-                              <DropdownMenuItem onClick={() => handleAction('reply', msg)} className="gap-2"><Reply className="w-3.5 h-3.5" /> Reply</DropdownMenuItem>
-                              {isMe && !msg.media && <DropdownMenuItem onClick={() => handleAction('edit', msg)} className="gap-2"><Edit2 className="w-3.5 h-3.5" /> Edit</DropdownMenuItem>}
-                              <DropdownMenuItem onClick={() => handleAction('copy', msg)} className="gap-2"><Copy className="w-3.5 h-3.5" /> Copy</DropdownMenuItem>
-                              {isMe && <DropdownMenuItem onClick={() => handleAction('delete_everyone', msg)} className="gap-2 text-destructive"><Trash2 className="w-3.5 h-3.5" /> Delete</DropdownMenuItem>}
-                            </DropdownMenuContent>
-                          </DropdownMenu>
+                        <div className="relative group/actions flex items-center gap-2">
+                          <div 
+                            className={cn(
+                              "p-4 text-sm shadow-xl backdrop-blur-md rounded-2xl transition-all flex flex-col gap-2 relative",
+                              isMe ? "bg-primary/20 border border-primary/20 text-white rounded-br-none" : "bg-white/5 border border-white/5 text-white/80 rounded-bl-none"
+                            )}
+                          >
+                            {msg.media ? renderMedia(msg.media) : <span>{msg.text}</span>}
+                            {msg.edited && <span className="text-[8px] opacity-30 italic">(edited)</span>}
+                          </div>
 
-                          {/* Desktop More Button - Triggered by hover, helps discoverability */}
                           <div className={cn(
-                            "absolute top-1/2 -translate-y-1/2 opacity-0 group-hover/actions:opacity-100 transition-opacity hidden md:block",
-                            isMe ? "right-full mr-2" : "left-full ml-2"
+                            "flex items-center",
+                            isMe ? "order-first" : "order-last"
                           )}>
-                            <button 
-                              onClick={() => setActiveMenuId(msg.messageId)}
-                              className="p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-white/40"
-                            >
-                              <MoreVertical className="w-4 h-4" />
-                            </button>
+                            <DropdownMenu open={activeMenuId === msg.messageId} onOpenChange={(open) => setActiveMenuId(open ? msg.messageId : null)}>
+                              <DropdownMenuTrigger asChild>
+                                <button 
+                                  className={cn(
+                                    "p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-white/40 transition-opacity",
+                                    activeMenuId === msg.messageId ? "opacity-100" : "opacity-100 md:opacity-0 group-hover/msg:opacity-100"
+                                  )}
+                                >
+                                  <MoreVertical className="w-4 h-4" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent className="bg-[#0a0c10] border-white/10 text-white min-w-[140px] z-[100]">
+                                <DropdownMenuItem onClick={() => handleAction('reply', msg)} className="gap-2"><Reply className="w-3.5 h-3.5" /> Reply</DropdownMenuItem>
+                                {isMe && !msg.media && <DropdownMenuItem onClick={() => handleAction('edit', msg)} className="gap-2"><Edit2 className="w-3.5 h-3.5" /> Edit</DropdownMenuItem>}
+                                <DropdownMenuItem onClick={() => handleAction('copy', msg)} className="gap-2"><Copy className="w-3.5 h-3.5" /> Copy</DropdownMenuItem>
+                                {isMe && <DropdownMenuItem onClick={() => handleAction('delete_everyone', msg)} className="gap-2 text-destructive"><Trash2 className="w-3.5 h-3.5" /> Delete</DropdownMenuItem>}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
                           </div>
                         </div>
 
