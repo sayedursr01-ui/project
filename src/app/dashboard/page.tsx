@@ -1345,10 +1345,11 @@ export default function Dashboard() {
           
           <GlassCard className="relative w-full max-w-4xl h-full flex flex-col items-center justify-between p-8 md:p-12 border-primary/20 shadow-[0_0_100px_rgba(var(--primary),0.1)] overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
-            <DialogHeader className="sr-only">
-               <DialogTitle>Futuristic Uplink</DialogTitle>
-               <DialogDescription>Secure transmission session in progress.</DialogDescription>
-            </DialogHeader>
+            
+            <div className="sr-only">
+               <h2>Futuristic Uplink</h2>
+               <p>Secure transmission session in progress.</p>
+            </div>
 
             <div className="flex flex-col items-center text-center gap-6 mt-12">
               <div className="relative">
@@ -1359,13 +1360,15 @@ export default function Dashboard() {
                 </Avatar>
                 
                 {/* Single persistent media element for audio/video playback */}
-                <div className={cn("absolute inset-0 rounded-full overflow-hidden border-2 border-white/10", (callState.status === 'connected' && callState.type === 'video') ? "block" : "hidden")}>
-                  <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
-                </div>
-                {/* Always-present video element (handles audio too) for background playback when video is off */}
-                {(callState.status !== 'idle' && (callState.status === 'connected' || callState.status === 'ringing' || callState.status === 'calling')) && (
-                  <video ref={remoteVideoRef} autoPlay playsInline className="hidden" />
-                )}
+                <video 
+                  ref={remoteVideoRef} 
+                  autoPlay 
+                  playsInline 
+                  className={cn(
+                    "absolute inset-0 rounded-full overflow-hidden border-2 border-white/10 w-full h-full object-cover",
+                    (callState.status === 'connected' && callState.type === 'video') ? "opacity-100" : "opacity-0 pointer-events-none"
+                  )} 
+                />
               </div>
               <div>
                 <h2 className="text-4xl font-headline font-bold text-white mb-2">{callState.targetData?.username}</h2>
@@ -1420,10 +1423,10 @@ export default function Dashboard() {
       {previewMedia && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-300" onClick={() => setPreviewMedia(null)}>
           <div className="relative max-w-5xl w-full h-full flex items-center justify-center" onClick={e => e.stopPropagation()}>
-            <DialogHeader className="sr-only">
-               <DialogTitle>Media Node Preview</DialogTitle>
-               <DialogDescription>Full scale transmission data.</DialogDescription>
-            </DialogHeader>
+            <div className="sr-only">
+               <h2>Media Node Preview</h2>
+               <p>Full scale transmission data.</p>
+            </div>
             {previewMedia.type === 'image' ? (
               <img src={previewMedia.data} className="max-w-full max-h-full object-contain rounded-xl shadow-2xl" alt="Preview" />
             ) : (
