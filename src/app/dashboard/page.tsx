@@ -11,47 +11,29 @@ import {
   Settings, 
   MoreVertical, 
   Send, 
-  ImageIcon, 
   Paperclip, 
-  Smile, 
   Mic, 
   MicOff, 
   Video, 
   VideoOff, 
   Phone, 
   PhoneOff, 
-  LayoutGrid, 
   Hash, 
-  Users, 
-  Bell, 
   LogOut, 
-  ChevronDown, 
   Loader2, 
   ArrowLeft, 
   Check, 
-  CheckCheck, 
   Reply, 
   Edit2, 
   Trash2, 
   Copy, 
-  Pin, 
-  Star, 
   X, 
   FileText, 
   Play, 
   Pause, 
-  Download, 
-  Eye, 
-  Maximize2, 
-  Square, 
   Trash, 
   Plus, 
-  UserPlus, 
-  ShieldCheck, 
   Info, 
-  CircleHelp, 
-  Volume2, 
-  VolumeX,
   WifiOff,
   ExternalLink
 } from 'lucide-react'
@@ -255,18 +237,14 @@ export default function Dashboard() {
   // Advanced Messaging
   const [replyingTo, setReplyingTo] = useState<any>(null)
   const [editingMessage, setEditingMessage] = useState<any>(null)
-  const [activeMenuId, setActiveMenuId] = useState<string | null>(null)
   
   // Media State
   const [isUploading, setIsUploading] = useState(false)
-  const [uploadProgress, setUploadProgress] = useState(0)
   const [previewMedia, setPreviewMedia] = useState<any>(null)
 
   // Notification State
   const [notificationPermission, setNotificationPermission] = useState<NotificationPermission>('default')
-  const messageAudioRef = useRef<HTMLAudioElement | null>(null)
   const callAudioRef = useRef<HTMLAudioElement | null>(null)
-  const notificationAudioRef = useRef<HTMLAudioElement | null>(null)
 
   // Voice Recording
   const [isRecording, setIsRecording] = useState(false)
@@ -281,7 +259,7 @@ export default function Dashboard() {
   
   // Call State
   const [callState, setCallState] = useState<{
-    status: 'idle' | 'ringing' | 'calling' | 'connected' | 'ended',
+    status: 'idle' | 'ringing' | 'calling' | 'calling_out' | 'connected' | 'ended',
     type: 'audio' | 'video',
     targetId: string | null,
     targetData: any | null,
@@ -303,6 +281,7 @@ export default function Dashboard() {
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null)
   const localVideoRef = useRef<HTMLVideoElement | null>(null)
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null)
+  const persistentAudioRef = useRef<HTMLAudioElement | null>(null)
   const callIntervalRef = useRef<NodeJS.Timeout | null>(null)
   
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -335,13 +314,36 @@ export default function Dashboard() {
       if (Notification.permission === 'default') {
         Notification.requestPermission().then(setNotificationPermission)
       }
-
-      messageAudioRef.current = new Audio(SOUNDS.message)
       callAudioRef.current = new Audio(SOUNDS.call)
       callAudioRef.current.loop = true
-      notificationAudioRef.current = new Audio(SOUNDS.notification)
     }
   }, [])
+
+  // Handle Playback interruption / AbortError
+  useEffect(() => {
+    if (remoteStream) {
+      const playMedia = async (el: HTMLMediaElement | null) => {
+        if (!el) return
+        if (el.srcObject !== remoteStream) {
+          el.srcObject = remoteStream
+        }
+        try {
+          await el.play()
+        } catch (e: any) {
+          if (e.name !== 'AbortError') console.error("Media play error:", e)
+        }
+      }
+
+      playMedia(persistentAudioRef.current)
+      playMedia(remoteVideoRef.current)
+    }
+  }, [remoteStream])
+
+  useEffect(() => {
+    if (localStream && localVideoRef.current) {
+      localVideoRef.current.srcObject = localStream
+    }
+  }, [localStream])
 
   useEffect(() => {
     if (!loading && !user) router.push('/auth')
@@ -588,12 +590,13 @@ export default function Dashboard() {
       }
 
       pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          setRemoteStream(event.streams[0])
-        } else {
-          const inboundStream = new MediaStream([event.track])
-          setRemoteStream(inboundStream)
-        }
+        setRemoteStream(prev => {
+          const newStream = prev ? new MediaStream(prev.getTracks()) : new MediaStream()
+          if (!newStream.getTracks().find(t => t.id === event.track.id)) {
+            newStream.addTrack(event.track)
+          }
+          return newStream
+        })
       }
 
       const offer = await pc.createOffer()
@@ -649,12 +652,13 @@ export default function Dashboard() {
       }
 
       pc.ontrack = (event) => {
-        if (event.streams && event.streams[0]) {
-          setRemoteStream(event.streams[0])
-        } else {
-          const inboundStream = new MediaStream([event.track])
-          setRemoteStream(inboundStream)
-        }
+        setRemoteStream(prev => {
+          const newStream = prev ? new MediaStream(prev.getTracks()) : new MediaStream()
+          if (!newStream.getTracks().find(t => t.id === event.track.id)) {
+            newStream.addTrack(event.track)
+          }
+          return newStream
+        })
       }
 
       await pc.setRemoteDescription(new RTCSessionDescription(callData.offer))
@@ -862,7 +866,7 @@ export default function Dashboard() {
 
   const sendMediaNode = async (file: Blob | File, type: 'image' | 'video' | 'audio' | 'file') => {
     if (!user || !activeChatId) return
-    setIsUploading(true); setUploadProgress(20)
+    setIsUploading(true)
     try {
       if (file.size > 10 * 1024 * 1024) {
         toast({ variant: "destructive", title: "Transmission Overload", description: "Media exceeds 10MB uplink capacity." })
@@ -896,16 +900,10 @@ export default function Dashboard() {
         Object.keys(activeEntity?.members || {}).forEach(uid => {
           updates[`user_groups/${uid}/${activeChatId}/lastMessage`] = lastMsg
           updates[`user_groups/${uid}/${activeChatId}/timestamp`] = timestamp
-          if (uid !== user.uid) {
-            get(ref(db, `user_groups/${uid}/${activeChatId}/unreadCount`)).then(s => {
-              const currentUnread = s.val() || 0
-              update(ref(db, `user_groups/${uid}/${activeChatId}`), { unreadCount: currentUnread + 1 })
-            })
-          }
         })
       }
       await update(ref(db), updates)
-    } finally { setIsUploading(false); setUploadProgress(0) }
+    } finally { setIsUploading(false) }
   }
 
   const handleSendMessage = async (e?: React.FormEvent) => {
@@ -946,12 +944,6 @@ export default function Dashboard() {
       Object.keys(activeEntity?.members || {}).forEach(uid => {
         updates[`user_groups/${uid}/${activeChatId}/lastMessage`] = message
         updates[`user_groups/${uid}/${activeChatId}/timestamp`] = timestamp
-        if (uid !== user.uid) {
-           get(ref(db, `user_groups/${uid}/${activeChatId}/unreadCount`)).then(s => {
-             const count = s.val() || 0
-             update(ref(db, `user_groups/${uid}/${activeChatId}`), { unreadCount: count + 1 })
-           })
-        }
       })
     }
     update(ref(db), updates)
@@ -988,7 +980,6 @@ export default function Dashboard() {
       case 'delete_everyone': update(ref(db, `${messagesPath}/${msg.messageId}`), { text: "Transmission Redacted", deleted: true, media: null, linkPreview: null }); break
       case 'copy': if (typeof window !== 'undefined') { navigator.clipboard.writeText(msg.text); toast({ title: "Copied" }); } break
     }
-    setActiveMenuId(null)
   }
 
   const sortedUsers = useMemo(() => {
@@ -1036,24 +1027,8 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Persistent Audio Handler for Call Sound - Root DOM Level */}
-      {remoteStream && (
-        <audio 
-          ref={(el) => {
-            if (el && remoteStream) {
-              el.srcObject = remoteStream;
-              const playPromise = el.play();
-              if (playPromise !== undefined) {
-                playPromise.catch(e => {
-                  console.error("Persistent audio play error:", e);
-                });
-              }
-            }
-          }} 
-          autoPlay 
-          className="hidden" 
-        />
-      )}
+      {/* Persistent Audio Handler */}
+      <audio ref={persistentAudioRef} autoPlay className="hidden" />
 
       {/* Sidebar Nav */}
       <aside className="hidden sm:flex w-20 glass rounded-3xl flex-col items-center py-8 gap-10 z-20 border-white/5">
@@ -1216,7 +1191,7 @@ export default function Dashboard() {
                         {!isMe && activeChatType === 'group' && <span className="text-[10px] font-bold text-primary/60 ml-1">{msg.senderName}</span>}
                         {msg.replyToId && <div className="px-3 py-1.5 bg-white/5 border-l-2 border-primary/40 rounded-t-xl text-[10px] text-white/40 mb-[-8px] max-w-full truncate"><span className="font-bold text-primary/60 block mb-0.5">{msg.replyToSender}</span>{msg.replyToText}</div>}
                         
-                        <div className="relative group/actions flex items-center gap-2">
+                        <div className="flex items-center gap-2 group/bubble">
                           <div 
                             className={cn(
                               "p-4 text-sm shadow-xl backdrop-blur-md rounded-2xl transition-all flex flex-col gap-2 relative",
@@ -1232,18 +1207,10 @@ export default function Dashboard() {
                             {msg.edited && <span className="text-[8px] opacity-30 italic">(edited)</span>}
                           </div>
 
-                          <div className={cn(
-                            "flex items-center",
-                            isMe ? "order-first" : "order-last"
-                          )}>
-                            <DropdownMenu open={activeMenuId === msg.messageId} onOpenChange={(open) => setActiveMenuId(open ? msg.messageId : null)}>
+                          <div className={cn("flex items-center", isMe ? "order-first" : "order-last")}>
+                            <DropdownMenu>
                               <DropdownMenuTrigger asChild>
-                                <button 
-                                  className={cn(
-                                    "p-1.5 rounded-full bg-white/5 hover:bg-white/10 text-white/40 transition-opacity",
-                                    activeMenuId === msg.messageId ? "opacity-100" : "opacity-100 md:opacity-0 group-hover/msg:opacity-100"
-                                  )}
-                                >
+                                <button className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-white/40 transition-opacity opacity-100 md:opacity-0 group-hover/bubble:opacity-100 outline-none">
                                   <MoreVertical className="w-4 h-4" />
                                 </button>
                               </DropdownMenuTrigger>
@@ -1307,36 +1274,30 @@ export default function Dashboard() {
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-6 md:p-12 animate-in fade-in zoom-in duration-300">
           <div className="absolute inset-0 bg-black/90 backdrop-blur-3xl" />
           
-          <GlassCard className="relative w-full max-w-4xl h-full flex flex-col items-center justify-between p-8 md:p-12 border-primary/20 shadow-[0_0_100px_rgba(var(--primary),0.1)] overflow-hidden">
+          <GlassCard className="relative w-full max-w-4xl h-full flex flex-col items-center justify-between p-8 md:p-12 border-primary/20 shadow-2xl overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
             
             <header className="flex flex-col items-center gap-2">
                <h2 className="text-sm font-headline font-bold text-primary tracking-[0.4em] uppercase">Futuristic Uplink</h2>
-               <div className="h-0.5 w-12 bg-primary/40 rounded-full" />
             </header>
 
-            <div className="flex flex-col items-center text-center gap-6 mt-12">
-              <div className="relative">
-                <div className={cn("absolute inset-0 bg-primary/30 rounded-full blur-3xl", (callState.status === 'ringing' || callState.status === 'calling') ? "animate-pulse" : "")} />
-                <Avatar className="w-40 h-40 border-4 border-primary/20 shadow-2xl">
+            <div className="flex flex-col items-center text-center gap-6 mt-12 flex-1 justify-center w-full">
+              <div className="relative w-full max-w-2xl aspect-video flex items-center justify-center">
+                <div className={cn("absolute inset-0 bg-primary/30 rounded-full blur-3xl", (callState.status === 'ringing' || callState.status === 'calling') ? "animate-pulse" : "hidden")} />
+                
+                <Avatar className={cn("w-40 h-40 border-4 border-primary/20 shadow-2xl", (callState.status === 'connected' && callState.type === 'video') ? "hidden" : "flex")}>
                   <AvatarImage src={callState.targetData?.profilePhoto} />
                   <AvatarFallback className="bg-primary/10 text-4xl text-white font-bold">{callState.targetData?.username?.[0]}</AvatarFallback>
                 </Avatar>
                 
-                {/* Overlay Media Handler */}
+                {/* Remote Video Handler */}
                 <video 
-                  ref={(el) => {
-                    if (el && remoteStream) {
-                      el.srcObject = remoteStream;
-                      el.play().catch(e => console.error("Overlay media play error:", e));
-                    }
-                    remoteVideoRef.current = el;
-                  }}
+                  ref={remoteVideoRef}
                   autoPlay 
                   playsInline 
                   className={cn(
-                    "absolute inset-0 rounded-full overflow-hidden border-2 border-white/10 w-full h-full object-cover transition-opacity duration-500",
-                    (callState.status === 'connected' && callState.type === 'video') ? "opacity-100" : "opacity-0 pointer-events-none"
+                    "w-full h-full object-cover rounded-2xl border-2 border-white/10 shadow-2xl transition-all duration-700",
+                    (callState.status === 'connected' && callState.type === 'video') ? "opacity-100 scale-100" : "opacity-0 scale-95 pointer-events-none absolute"
                   )} 
                 />
               </div>
@@ -1345,13 +1306,14 @@ export default function Dashboard() {
                 <p className="text-primary font-bold uppercase tracking-[0.3em] text-xs">
                   {callState.status === 'ringing' ? "Incoming Link" : 
                    callState.status === 'calling' ? "Initiating Uplink" : 
+                   callState.status === 'calling_out' ? "Uplink Requesting..." :
                    callState.status === 'connected' ? `Connection Active (${Math.floor(callState.duration / 60)}:${String(callState.duration % 60).padStart(2, '0')})` : "Syncing..."}
                 </p>
               </div>
             </div>
 
             {callState.status === 'connected' && callState.type === 'video' && (
-              <div className="absolute bottom-32 right-8 w-48 h-32 rounded-2xl border-2 border-white/10 overflow-hidden shadow-2xl z-10 group cursor-move">
+              <div className="absolute bottom-32 right-8 w-48 h-32 rounded-2xl border-2 border-white/10 overflow-hidden shadow-2xl z-10 group">
                 <video 
                   ref={localVideoRef} 
                   autoPlay 
@@ -1366,10 +1328,10 @@ export default function Dashboard() {
             <div className="flex items-center gap-8 mb-12">
               {callState.status === 'ringing' ? (
                 <>
-                  <button onClick={rejectCall} className="w-20 h-20 rounded-full bg-destructive flex items-center justify-center shadow-[0_0_20px_rgba(var(--destructive),0.4)] hover:scale-110 transition-transform">
+                  <button onClick={rejectCall} className="w-20 h-20 rounded-full bg-destructive flex items-center justify-center shadow-lg hover:scale-110 transition-transform">
                     <PhoneOff className="w-8 h-8 text-white rotate-[135deg]" />
                   </button>
-                  <button onClick={acceptCall} className="w-20 h-20 rounded-full bg-green-500 flex items-center justify-center shadow-[0_0_20px_rgba(34,197,94,0.4)] hover:scale-110 transition-transform">
+                  <button onClick={acceptCall} className="w-20 h-20 rounded-full bg-green-500 flex items-center justify-center shadow-lg hover:scale-110 transition-transform">
                     <Phone className="w-8 h-8 text-white" />
                   </button>
                 </>
@@ -1399,9 +1361,6 @@ export default function Dashboard() {
       {previewMedia && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-300" onClick={() => setPreviewMedia(null)}>
           <div className="relative max-w-5xl w-full h-full flex items-center justify-center" onClick={e => e.stopPropagation()}>
-            <header className="sr-only">
-               <h2 className="text-sm font-headline font-bold text-primary tracking-[0.4em] uppercase">Media Node Preview</h2>
-            </header>
             {previewMedia.type === 'image' ? (
               <img src={previewMedia.data} className="max-w-full max-h-full object-contain rounded-xl shadow-2xl" alt="Preview" />
             ) : (
