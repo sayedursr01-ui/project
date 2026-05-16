@@ -52,7 +52,8 @@ import {
   CircleHelp, 
   Volume2, 
   VolumeX,
-  WifiOff
+  WifiOff,
+  ExternalLink
 } from 'lucide-react'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -80,6 +81,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { Skeleton } from "@/components/ui/skeleton"
+import { getLinkMetadata } from '@/ai/flows/get-link-preview-flow'
 
 // WebRTC Configuration
 const RTC_CONFIG = {
@@ -164,6 +166,51 @@ function FuturisticAudioPlayer({ src, name }: { src: string, name?: string }) {
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+// Link Preview Component
+function FuturisticLinkPreview({ metadata }: { metadata: any }) {
+  if (!metadata || !metadata.url) return null;
+
+  return (
+    <div className="mt-2 group/link border border-white/10 rounded-xl overflow-hidden bg-white/[0.03] transition-all hover:bg-white/[0.05] hover:border-primary/30 max-w-sm">
+      <Link href={metadata.url} target="_blank" rel="noopener noreferrer" className="block">
+        {metadata.image && (
+          <div className="relative aspect-video w-full overflow-hidden border-b border-white/5">
+            <img 
+              src={metadata.image} 
+              alt={metadata.title || "Link Preview"} 
+              className="w-full h-full object-cover transition-transform duration-500 group-hover/link:scale-105"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/40 to-transparent" />
+            <div className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/40 backdrop-blur-md opacity-0 group-hover/link:opacity-100 transition-opacity">
+              <ExternalLink className="w-3 h-3 text-white" />
+            </div>
+          </div>
+        )}
+        <div className="p-3 space-y-1">
+          {metadata.title && (
+            <h4 className="text-sm font-bold text-white line-clamp-1 group-hover/link:text-primary transition-colors">
+              {metadata.title}
+            </h4>
+          )}
+          {metadata.description && (
+            <p className="text-[11px] text-white/40 line-clamp-2 leading-relaxed">
+              {metadata.description}
+            </p>
+          )}
+          <div className="flex items-center gap-1.5 pt-1">
+            <div className="w-3 h-3 rounded bg-white/5 flex items-center justify-center">
+               <Hash className="w-2 h-2 text-white/20" />
+            </div>
+            <span className="text-[9px] uppercase tracking-widest font-bold text-white/20 truncate">
+              {new URL(metadata.url).hostname}
+            </span>
+          </div>
+        </div>
+      </Link>
     </div>
   )
 }
@@ -888,7 +935,7 @@ export default function Dashboard() {
     } finally { setIsUploading(false); setUploadProgress(0) }
   }
 
-  const handleSendMessage = (e?: React.FormEvent) => {
+  const handleSendMessage = async (e?: React.FormEvent) => {
     e?.preventDefault()
     if (!message.trim() || !user || !activeChatId) return
     const chatId = activeChatType === 'direct' ? getChatId(user.uid, activeChatId) : activeChatId
@@ -910,6 +957,11 @@ export default function Dashboard() {
       msgData.replyToText = replyingTo.text
       msgData.replyToSender = replyingTo.senderName || 'Node'
     }
+
+    // Detect first URL for link preview
+    const urlRegex = /(https?:\/\/[^\s]+)/g;
+    const urls = message.match(urlRegex);
+    const firstUrl = urls?.[0];
 
     set(newMessageRef, msgData)
 
@@ -952,6 +1004,18 @@ export default function Dashboard() {
     }
     update(ref(db), updates)
     setMessage(''); setReplyingTo(null); handleTyping(false)
+
+    // Async fetch link metadata
+    if (firstUrl) {
+      try {
+        const metadata = await getLinkMetadata({ url: firstUrl });
+        if (metadata && (metadata.title || metadata.description || metadata.image)) {
+          update(ref(db, `${messagesPath}/${newMessageRef.key}`), { linkPreview: metadata });
+        }
+      } catch (e) {
+        console.error('Link preview failed:', e);
+      }
+    }
   }
 
   const handleTyping = (isTyping: boolean) => {
@@ -970,7 +1034,7 @@ export default function Dashboard() {
     switch(type) {
       case 'reply': setReplyingTo(msg); break
       case 'edit': if (msg.senderId === user.uid && !msg.media) { setEditingMessage(msg); setMessage(msg.text); } break
-      case 'delete_everyone': update(ref(db, `${messagesPath}/${msg.messageId}`), { text: "Transmission Redacted", deleted: true, media: null }); break
+      case 'delete_everyone': update(ref(db, `${messagesPath}/${msg.messageId}`), { text: "Transmission Redacted", deleted: true, media: null, linkPreview: null }); break
       case 'copy': navigator.clipboard.writeText(msg.text); toast({ title: "Copied" }); break
     }
     setActiveMenuId(null)
@@ -1189,7 +1253,12 @@ export default function Dashboard() {
                               isMe ? "bg-primary/20 border border-primary/20 text-white rounded-br-none" : "bg-white/5 border border-white/5 text-white/80 rounded-bl-none"
                             )}
                           >
-                            {msg.media ? renderMedia(msg.media) : <span>{msg.text}</span>}
+                            {msg.media ? renderMedia(msg.media) : (
+                              <div className="space-y-1">
+                                <span>{msg.text}</span>
+                                {msg.linkPreview && <FuturisticLinkPreview metadata={msg.linkPreview} />}
+                              </div>
+                            )}
                             {msg.edited && <span className="text-[8px] opacity-30 italic">(edited)</span>}
                           </div>
 
@@ -1352,7 +1421,10 @@ export default function Dashboard() {
       {/* Cluster Creation Modal */}
       <Dialog open={isCreatingGroup} onOpenChange={setIsCreatingGroup}>
         <DialogContent className="bg-[#0a0c10] border-white/10 text-white rounded-3xl p-8 max-w-md z-[120]">
-          <DialogHeader><DialogTitle className="text-2xl font-headline font-bold mb-4">Initialize Cluster</DialogTitle></DialogHeader>
+          <DialogHeader>
+            <DialogTitle className="text-2xl font-headline font-bold mb-4">Initialize Cluster</DialogTitle>
+            <DialogDescription className="sr-only">Set up a new encrypted group for collaboration.</DialogDescription>
+          </DialogHeader>
           <div className="space-y-6">
             <div className="space-y-2"><Label className="text-white/40 uppercase text-[10px] tracking-widest font-bold">Cluster ID</Label><Input value={newGroupData.name} onChange={e => setNewGroupData(p => ({...p, name: e.target.value}))} placeholder="Alpha_Force" className="bg-white/5 border-white/10" /></div>
             <div className="space-y-2"><Label className="text-white/40 uppercase text-[10px] tracking-widest font-bold">Description</Label><Input value={newGroupData.description} onChange={e => setNewGroupData(p => ({...p, description: e.target.value}))} placeholder="Secure channel for mission objectives." className="bg-white/5 border-white/10" /></div>
