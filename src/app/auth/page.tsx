@@ -126,12 +126,18 @@ export default function AuthPage() {
     } catch (error: any) {
       console.error(error)
       let errorMessage = "An unexpected error occurred during the transmission."
-      if (error.code === 'auth/email-already-in-use') errorMessage = "This protocol address is already registered."
-      if (error.code === 'auth/invalid-email') errorMessage = "Invalid protocol address format."
-      if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
+      
+      if (error.code === 'auth/unauthorized-domain') {
+        errorMessage = "This domain is not authorized. Go to Firebase Console > Authentication > Settings and add this URL to 'Authorized Domains'."
+      } else if (error.code === 'auth/email-already-in-use') {
+        errorMessage = "This protocol address is already registered."
+      } else if (error.code === 'auth/invalid-email') {
+        errorMessage = "Invalid protocol address format."
+      } else if (error.code === 'auth/user-not-found' || error.code === 'auth/wrong-password' || error.code === 'auth/invalid-credential') {
         errorMessage = "Invalid access credentials. Please verify your pass-key."
+      } else if (error.code === 'auth/too-many-requests') {
+        errorMessage = "Too many failed attempts. Protocol locked temporarily."
       }
-      if (error.code === 'auth/too-many-requests') errorMessage = "Too many failed attempts. Protocol locked temporarily."
 
       toast({ variant: "destructive", title: "Protocol Error", description: errorMessage })
     } finally {
@@ -175,7 +181,11 @@ export default function AuthPage() {
       router.push('/dashboard')
     } catch (error: any) {
       console.error(error)
-      toast({ variant: "destructive", title: "Provider Error", description: error.message })
+      let errorMessage = error.message
+      if (error.code === 'auth/unauthorized-domain') {
+        errorMessage = "Unauthorized domain. Add this URL to Firebase Console > Auth > Settings > Authorized Domains."
+      }
+      toast({ variant: "destructive", title: "Provider Error", description: errorMessage })
     } finally {
       setLoading(false)
     }
