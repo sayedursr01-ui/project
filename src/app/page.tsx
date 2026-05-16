@@ -75,7 +75,7 @@ export default function LandingPage() {
       </div>
 
       {/* Navbar */}
-      <nav className="relative z-50 flex items-center justify-between px-6 md:px-8 py-6 max-w-7xl mx-auto">
+      <nav className="relative z-[60] flex items-center justify-between px-6 md:px-8 py-6 max-w-7xl mx-auto">
         <div className="flex items-center gap-3">
           <div className="w-9 h-9 md:w-10 md:h-10 rounded-xl bg-primary flex items-center justify-center glass border-primary/30">
             <MessageSquare className="w-5 h-5 md:w-6 md:h-6 text-white" />
@@ -90,8 +90,9 @@ export default function LandingPage() {
           <Link href="#" className="hover:text-primary transition-colors">Pricing</Link>
         </div>
 
-        <div className="flex items-center gap-2 md:gap-4">
-          <div className="hidden sm:flex items-center gap-2 md:gap-4">
+        <div className="flex items-center gap-3">
+          {/* Desktop Auth Buttons */}
+          <div className="hidden md:flex items-center gap-4">
             <Link href="/auth">
               <NeonButton variant="ghost" size="sm">Log In</NeonButton>
             </Link>
@@ -99,28 +100,45 @@ export default function LandingPage() {
               <NeonButton variant="purple" size="sm">Get Access</NeonButton>
             </Link>
           </div>
+
+          {/* Mobile Auth Button (Visible only on small screens) */}
+          <div className="md:hidden flex items-center">
+            <Link href="/auth">
+              <NeonButton variant="purple" size="sm" className="h-9 px-4">Uplink</NeonButton>
+            </Link>
+          </div>
+
+          {/* Hamburger Menu Toggle */}
           <button 
             onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="lg:hidden p-2 rounded-xl glass border-white/10 text-white"
+            className="lg:hidden p-2 rounded-xl glass border-white/10 text-white hover:bg-white/5 transition-colors"
           >
-            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
           </button>
         </div>
 
         {/* Mobile Menu Overlay */}
         {mobileMenuOpen && (
-          <div className="fixed inset-0 z-40 lg:hidden glass backdrop-blur-2xl bg-black/60 pt-24 px-6">
-            <div className="flex flex-col gap-6 text-xl font-headline font-bold text-white">
-              <Link href="#" onClick={() => setMobileMenuOpen(false)} className="border-b border-white/5 pb-4">Platform</Link>
-              <Link href="#" onClick={() => setMobileMenuOpen(false)} className="border-b border-white/5 pb-4">Network</Link>
-              <Link href="#" onClick={() => setMobileMenuOpen(false)} className="border-b border-white/5 pb-4">Security</Link>
-              <Link href="#" onClick={() => setMobileMenuOpen(false)} className="border-b border-white/5 pb-4">Pricing</Link>
-              <div className="flex flex-col gap-4 mt-4">
-                <Link href="/auth">
-                  <NeonButton variant="purple" className="w-full h-14">Initialize Node</NeonButton>
+          <div className="fixed inset-0 z-50 lg:hidden glass backdrop-blur-2xl bg-black/90 pt-28 px-8 animate-in fade-in slide-in-from-top-4 duration-300">
+            <div className="flex flex-col gap-8 text-2xl font-headline font-bold text-white">
+              <Link href="#" onClick={() => setMobileMenuOpen(false)} className="flex items-center justify-between border-b border-white/5 pb-4">
+                Platform <ArrowRight className="w-5 h-5 text-primary" />
+              </Link>
+              <Link href="#" onClick={() => setMobileMenuOpen(false)} className="flex items-center justify-between border-b border-white/5 pb-4">
+                Network <ArrowRight className="w-5 h-5 text-primary" />
+              </Link>
+              <Link href="#" onClick={() => setMobileMenuOpen(false)} className="flex items-center justify-between border-b border-white/5 pb-4">
+                Security <ArrowRight className="w-5 h-5 text-primary" />
+              </Link>
+              <Link href="#" onClick={() => setMobileMenuOpen(false)} className="flex items-center justify-between border-b border-white/5 pb-4">
+                Pricing <ArrowRight className="w-5 h-5 text-primary" />
+              </Link>
+              <div className="flex flex-col gap-4 mt-8">
+                <Link href="/auth" onClick={() => setMobileMenuOpen(false)}>
+                  <NeonButton variant="purple" className="w-full h-14 text-lg">Initialize Node</NeonButton>
                 </Link>
-                <Link href="/auth">
-                  <NeonButton variant="ghost" className="w-full h-14">Access Uplink</NeonButton>
+                <Link href="/auth" onClick={() => setMobileMenuOpen(false)}>
+                  <NeonButton variant="ghost" className="w-full h-14 text-lg">Access Uplink</NeonButton>
                 </Link>
               </div>
             </div>
