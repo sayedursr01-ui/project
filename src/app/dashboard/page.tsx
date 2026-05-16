@@ -343,18 +343,26 @@ export default function Dashboard() {
     }
   }, [])
 
-  // Sync Streams to Video Elements
+  // Sync Streams to Video Elements - Crucial Fix for Audio/Video Sound
   useEffect(() => {
-    if (localVideoRef.current && localStream) {
-      localVideoRef.current.srcObject = localStream
+    const remoteVideo = remoteVideoRef.current;
+    if (remoteVideo && remoteStream) {
+      remoteVideo.srcObject = remoteStream;
+      // Force play if browser policy blocks autoplay
+      const playPromise = remoteVideo.play();
+      if (playPromise !== undefined) {
+        playPromise.catch(error => {
+          console.error("Audio playback error:", error);
+        });
+      }
     }
-  }, [localStream, callState.status])
+  }, [remoteStream, callState.status]);
 
   useEffect(() => {
-    if (remoteVideoRef.current && remoteStream) {
-      remoteVideoRef.current.srcObject = remoteStream
+    if (localVideoRef.current && localStream) {
+      localVideoRef.current.srcObject = localStream;
     }
-  }, [remoteStream, callState.status])
+  }, [localStream, callState.status]);
 
   useEffect(() => {
     if (!loading && !user) router.push('/auth')
@@ -415,7 +423,7 @@ export default function Dashboard() {
     return () => off(userGroupsRef)
   }, [user, db])
 
-  // Call Listener and Signaling Logic
+  // Call Listener and Signaling Logic - Improved for stability
   useEffect(() => {
     if (!user || !db) return
     const callRef = ref(db, `calls/${user.uid}`)
@@ -425,6 +433,7 @@ export default function Dashboard() {
       const data = snapshot.val()
       
       if (!data) {
+        // Only cleanup if we are not in an active or initiating state
         if (callState.status !== 'idle' && callState.status !== 'calling') {
           cleanupCall()
         }
@@ -618,7 +627,9 @@ export default function Dashboard() {
         timestamp: serverTimestamp()
       }
 
+      // Caller writes to receiver's path to ring them
       await set(ref(db, `calls/${activeChatId}`), callData)
+      // Caller also records their own outgoing call state to prevent UI glitches
       await set(ref(db, `calls/${user.uid}`), { ...callData, status: 'calling_out', targetId: activeChatId })
 
     } catch (e) {
@@ -1334,7 +1345,11 @@ export default function Dashboard() {
           
           <GlassCard className="relative w-full max-w-4xl h-full flex flex-col items-center justify-between p-8 md:p-12 border-primary/20 shadow-[0_0_100px_rgba(var(--primary),0.1)] overflow-hidden">
             <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary to-accent" />
-            
+            <DialogHeader className="sr-only">
+               <DialogTitle>Futuristic Uplink</DialogTitle>
+               <DialogDescription>Secure transmission session in progress.</DialogDescription>
+            </DialogHeader>
+
             <div className="flex flex-col items-center text-center gap-6 mt-12">
               <div className="relative">
                 <div className={cn("absolute inset-0 bg-primary/30 rounded-full blur-3xl", (callState.status === 'ringing' || callState.status === 'calling') ? "animate-pulse" : "")} />
@@ -1343,14 +1358,13 @@ export default function Dashboard() {
                   <AvatarFallback className="bg-primary/10 text-4xl text-white font-bold">{callState.targetData?.username?.[0]}</AvatarFallback>
                 </Avatar>
                 
-                {/* Persistent Media Handlers for Audio/Video Tracks */}
+                {/* Single persistent media element for audio/video playback */}
                 <div className={cn("absolute inset-0 rounded-full overflow-hidden border-2 border-white/10", (callState.status === 'connected' && callState.type === 'video') ? "block" : "hidden")}>
                   <video ref={remoteVideoRef} autoPlay playsInline className="w-full h-full object-cover" />
                 </div>
-                {(callState.status !== 'idle' && callState.type === 'audio') && (
-                  <div className="hidden">
-                    <video ref={remoteVideoRef} autoPlay playsInline />
-                  </div>
+                {/* Always-present video element (handles audio too) for background playback when video is off */}
+                {(callState.status !== 'idle' && (callState.status === 'connected' || callState.status === 'ringing' || callState.status === 'calling')) && (
+                  <video ref={remoteVideoRef} autoPlay playsInline className="hidden" />
                 )}
               </div>
               <div>
@@ -1406,6 +1420,10 @@ export default function Dashboard() {
       {previewMedia && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 bg-black/90 backdrop-blur-xl animate-in fade-in duration-300" onClick={() => setPreviewMedia(null)}>
           <div className="relative max-w-5xl w-full h-full flex items-center justify-center" onClick={e => e.stopPropagation()}>
+            <DialogHeader className="sr-only">
+               <DialogTitle>Media Node Preview</DialogTitle>
+               <DialogDescription>Full scale transmission data.</DialogDescription>
+            </DialogHeader>
             {previewMedia.type === 'image' ? (
               <img src={previewMedia.data} className="max-w-full max-h-full object-contain rounded-xl shadow-2xl" alt="Preview" />
             ) : (
@@ -1423,7 +1441,7 @@ export default function Dashboard() {
         <DialogContent className="bg-[#0a0c10] border-white/10 text-white rounded-3xl p-8 max-w-md z-[120]">
           <DialogHeader>
             <DialogTitle className="text-2xl font-headline font-bold mb-4">Initialize Cluster</DialogTitle>
-            <DialogDescription className="sr-only">Set up a new encrypted group for collaboration.</DialogDescription>
+            <DialogDescription>Set up a new encrypted group for decentralized collaboration.</DialogDescription>
           </DialogHeader>
           <div className="space-y-6">
             <div className="space-y-2"><Label className="text-white/40 uppercase text-[10px] tracking-widest font-bold">Cluster ID</Label><Input value={newGroupData.name} onChange={e => setNewGroupData(p => ({...p, name: e.target.value}))} placeholder="Alpha_Force" className="bg-white/5 border-white/10" /></div>
@@ -1451,8 +1469,8 @@ export default function Dashboard() {
       <Dialog open={showGroupInfo} onOpenChange={setShowGroupInfo}>
         <DialogContent className="bg-[#0a0c10] border-white/10 text-white rounded-3xl p-0 overflow-hidden max-w-lg z-[120]">
           <DialogHeader className="sr-only">
-            <DialogTitle>Cluster Information</DialogTitle>
-            <DialogDescription>View details and manage members of this cluster.</DialogDescription>
+            <DialogTitle>Cluster Metadata</DialogTitle>
+            <DialogDescription>View cluster node parameters and manage operatives.</DialogDescription>
           </DialogHeader>
           {activeEntity && (
             <div className="flex flex-col h-[80vh]">
